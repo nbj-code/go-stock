@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -79,34 +80,59 @@ func (FeishuAPI) SendFeishuMessageByRobot(message, robot, secret string) string 
 // feishuAtAllMark 飞书卡片 2.0 的 @所有人 标记
 const feishuAtAllMark = "<at id=all></at>"
 
-// postFeishuMessage 发送飞书消息体（JSON 字符串）；
-// 消息默认带 @所有人，若发送失败（常见于机器人或群未开放 @所有人 权限）则去掉 @所有人 重试一次
+// postFeishuMessage 发送飞书消息体（JSON 字符串）。
+// 该群一旦被判定不支持 @所有人，后续消息直接去掉 @all；
+// 限流类失败（9499）不再重试 —— 原实现会把限流也当成 @all 失败重发一次，反而加剧限流。
 func postFeishuMessage(body, robot string) string {
+	if atAllBlockedFor(pushKindFeishu, robot) {
+		body = strings.ReplaceAll(body, feishuAtAllMark, "")
+	}
 	resp, err := doPostFeishuMessage(body, robot)
 	if err != nil {
+		if errors.Is(err, errPushThrottled) {
+			logger.SugaredLogger.Debugf("飞书推送已限速，跳过本条: %s", err.Error())
+			return err.Error()
+		}
 		logger.SugaredLogger.Error(err.Error())
 		return "发送飞书消息失败：" + err.Error()
 	}
 	result := resp.String()
-	logger.SugaredLogger.Infof("send feishu message: %s", result)
-	if feishuCode(result) == 0 || !strings.Contains(body, feishuAtAllMark) {
+	logger.SugaredLogger.Debugf("send feishu message: %s", result)
+	code := feishuCode(result)
+	if code == 0 {
 		return parseFeishuResponse(result)
 	}
-	logger.SugaredLogger.Warnf("飞书消息发送失败，去掉@所有人重试: %s", result)
+	if feishuIsRateLimited(code, result) {
+		logger.SugaredLogger.Warnf("飞书机器人限流: %s", result)
+		return parseFeishuResponse(result)
+	}
+	if !strings.Contains(body, feishuAtAllMark) {
+		return parseFeishuResponse(result)
+	}
+	if markAtAllBlocked(pushKindFeishu, robot) {
+		logger.SugaredLogger.Warnf("飞书群不支持@所有人，后续消息将不再@全体: %s", result)
+	}
 	retryResp, retryErr := doPostFeishuMessage(strings.ReplaceAll(body, feishuAtAllMark, ""), robot)
+	if errors.Is(retryErr, errPushThrottled) {
+		return retryErr.Error()
+	}
 	if retryErr != nil {
 		logger.SugaredLogger.Error(retryErr.Error())
 		return "发送飞书消息失败：" + retryErr.Error()
 	}
 	retryResult := retryResp.String()
-	logger.SugaredLogger.Infof("send feishu message(no at all): %s", retryResult)
-	if feishuCode(retryResult) == 0 {
-		return "发送飞书消息成功"
-	}
+	logger.SugaredLogger.Debugf("send feishu message(no at all): %s", retryResult)
 	return parseFeishuResponse(retryResult)
 }
 
+func feishuIsRateLimited(code int, body string) bool {
+	return code == 9499 || strings.Contains(strings.ToLower(body), "too many request")
+}
+
 func doPostFeishuMessage(body, robot string) (*resty.Response, error) {
+	if !pushGateFor(pushKindFeishu, robot).acquire(pushMaxWait) {
+		return nil, errPushThrottled
+	}
 	return httpclient.SharedHTTPClient.R().
 		SetHeader("Content-Type", "application/json").
 		SetBody(body).

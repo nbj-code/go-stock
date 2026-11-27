@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	godebug "runtime/debug"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -48,11 +49,30 @@ const dailyReviewDefaultSysPrompt = `你是一位拥有20年A股实战经验的�
 （基于今日数据的推演要点与注意事项，不超过 5 条）`
 
 // GenerateDailyReview 生成每日复盘报告（全流程编排，同步执行，调用方自行决定是否放协程）
-func (a *DailyReviewApi) GenerateDailyReview(ctx context.Context, date string, aiConfigId, sysPromptId int, thinking bool, agentMode, triggerType string) (*models.DailyReview, error) {
+func (a *DailyReviewApi) GenerateDailyReview(ctx context.Context, date string, aiConfigId, sysPromptId int, thinking bool, agentMode, triggerType string) (ret *models.DailyReview, retErr error) {
 	if date == "" {
 		date = time.Now().Format("2006-01-02")
 	}
 	logger.SugaredLogger.Infof("开始生成每日复盘报告：%s（trigger=%s, aiConfigId=%d, sysPromptId=%d, agentMode=%s）", date, triggerType, aiConfigId, sysPromptId, agentMode)
+
+	// 生成链路涉及大量外部行情/AI 工具调用，任一处 panic 都不应拖垮整个进程；
+	// 同时把 generating 记录即时回写为 failed，避免前端卡满 10 分钟才被复位。
+	var review models.DailyReview
+	reviewSaved := false
+	defer func() {
+		if r := recover(); r != nil {
+			logger.SugaredLogger.Errorf("每日复盘报告生成中断(panic): %v\n%s", r, godebug.Stack())
+			retErr = fmt.Errorf("复盘报告生成中断：%v", r)
+			if reviewSaved {
+				review.Status = "failed"
+				review.ErrorMessage = retErr.Error()
+				if err := db.Dao.Save(&review).Error; err != nil {
+					logger.SugaredLogger.Errorf("复盘失败状态回写失败：%v", err)
+				}
+				a.emitEvent(ctx, date, review)
+			}
+		}
+	}()
 
 	// 并发防抖：当日已有 generating 记录且未超时（10 分钟，防止进程被杀导致永久卡 generating）
 	var existing models.DailyReview
@@ -73,7 +93,7 @@ func (a *DailyReviewApi) GenerateDailyReview(ctx context.Context, date string, a
 	}
 
 	// Upsert：一天一条，重新生成覆盖
-	review := existing
+	review = existing
 	if review.ID == 0 {
 		review = models.DailyReview{ReviewDate: date}
 	}
@@ -85,6 +105,7 @@ func (a *DailyReviewApi) GenerateDailyReview(ctx context.Context, date string, a
 	if err := db.Dao.Save(&review).Error; err != nil {
 		return nil, fmt.Errorf("保存复盘记录失败：%v", err)
 	}
+	reviewSaved = true
 
 	start := time.Now()
 	material := a.buildDailyReviewMaterial(date)

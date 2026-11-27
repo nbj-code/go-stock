@@ -3,6 +3,7 @@ package notify
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -23,6 +24,8 @@ import (
 const (
 	// errcodeAtAllForbidden 群开启了「仅群主可@所有人」，带 isAtAll 的消息会被整条拒绝
 	errcodeAtAllForbidden = 450103
+	// errcodeRateLimited 单机器人每分钟发送条数超限
+	errcodeRateLimited = 660026
 	// errcodeOK 发送成功
 	errcodeOK = 0
 )
@@ -70,6 +73,10 @@ func (DingDingAPI) SendDingDingMessageByRobot(message, robot string) string {
 
 // SendToDingDing 以 markdown 格式推送钉钉消息
 func (DingDingAPI) SendToDingDing(title, message string) string {
+	cfg := stockdata.GetSettingConfig()
+	if cfg == nil || !cfg.DingPushEnable || strings.TrimSpace(cfg.DingRobot) == "" {
+		return "钉钉推送未开启"
+	}
 	message = strutil.ReplaceWithMap(message, map[string]string{
 		"\\n":   "\n",
 		"\\r":   "\r",
@@ -87,7 +94,7 @@ func (DingDingAPI) SendToDingDing(title, message string) string {
 		At: At{
 			IsAtAll: true,
 		},
-	}, getApiURL())
+	}, cfg.DingRobot)
 }
 
 func getApiURL() string {
@@ -135,10 +142,21 @@ func dingTitle(text string) string {
 }
 
 // postDingMessage 发送消息到指定机器人地址并校验钉钉返回的 errcode；
-// 若因群限制「仅群主可@所有人」被拒，则自动降级为不 @ 任何人重发一次
+// 若该群曾因「仅群主可@所有人」拒绝过消息，则后续直接不带 @all，避免每条都失败重发；
+// 限流类失败不再重试，重试只会加剧 660026。
 func postDingMessage(msg *Message, robot string) string {
+	if atAllBlockedFor(pushKindDingTalk, robot) && msg.At.IsAtAll {
+		noAt := *msg
+		noAt.At = At{}
+		msg = &noAt
+	}
+
 	result, err := doPostDingMessage(msg, robot)
 	if err != nil {
+		if errors.Is(err, errPushThrottled) {
+			logger.SugaredLogger.Debugf("钉钉推送已限速，跳过本条: %s", err.Error())
+			return err.Error()
+		}
 		logger.SugaredLogger.Errorf("发送钉钉消息失败: %s", err.Error())
 		return "发送钉钉消息失败：" + err.Error()
 	}
@@ -146,10 +164,15 @@ func postDingMessage(msg *Message, robot string) string {
 		return "发送钉钉消息成功"
 	}
 	if result.Errcode == errcodeAtAllForbidden && msg.At.IsAtAll {
-		logger.SugaredLogger.Warnf("钉钉群限制@所有人，改为不@任何人重试: %s", result.Errmsg)
+		if markAtAllBlocked(pushKindDingTalk, robot) {
+			logger.SugaredLogger.Warnf("钉钉群限制@所有人（450103），后续消息将不再@全体: %s", result.Errmsg)
+		}
 		retry := *msg
 		retry.At = At{}
 		retryResult, retryErr := doPostDingMessage(&retry, robot)
+		if errors.Is(retryErr, errPushThrottled) {
+			return retryErr.Error()
+		}
 		if retryErr == nil && retryResult.Errcode == errcodeOK {
 			return "发送钉钉消息成功"
 		}
@@ -159,11 +182,18 @@ func postDingMessage(msg *Message, robot string) string {
 		}
 		result = retryResult
 	}
+	if result.Errcode == errcodeRateLimited {
+		logger.SugaredLogger.Warnf("钉钉机器人限流: %s", result.Errmsg)
+		return "发送钉钉消息失败：" + result.Errmsg
+	}
 	logger.SugaredLogger.Errorf("发送钉钉消息失败: %s", result.String())
 	return "发送钉钉消息失败：" + result.Errmsg
 }
 
 func doPostDingMessage(msg *Message, robot string) (dingDingResp, error) {
+	if !pushGateFor(pushKindDingTalk, robot).acquire(pushMaxWait) {
+		return dingDingResp{}, errPushThrottled
+	}
 	resp, err := httpclient.SharedHTTPClient.R().
 		SetHeader("Content-Type", "application/json").
 		SetBody(msg).
@@ -171,7 +201,7 @@ func doPostDingMessage(msg *Message, robot string) (dingDingResp, error) {
 	if err != nil {
 		return dingDingResp{}, err
 	}
-	logger.SugaredLogger.Infof("send dingding message: %s", resp.String())
+	logger.SugaredLogger.Debugf("send dingding message: %s", resp.String())
 	return parseDingResp(resp.String()), nil
 }
 

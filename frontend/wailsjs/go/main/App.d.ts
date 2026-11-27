@@ -330,6 +330,8 @@ export function GetFuturesMemberRank(arg1:string,arg2:string):Promise<Array<data
 
 export function GetFuturesPositionTrend(arg1:string,arg2:string,arg3:number):Promise<data.FuturesPositionResp>;
 
+export function GetFuturesTermStructure(arg1:string):Promise<data.FuturesTermStructureResp>;
+
 export function GetGlobalIndexTrend(arg1:string):Promise<data.GlobalIndexTrendResult>;
 
 export function GetGovDepartments():Promise<any>;

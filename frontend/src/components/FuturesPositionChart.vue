@@ -1,7 +1,7 @@
 <script setup>
 import {onBeforeUnmount, onMounted, ref} from 'vue'
 import * as echarts from 'echarts'
-import {GetFuturesPositionTrend, GetStockKLine} from '../../wailsjs/go/main/App'
+import {GetFuturesPositionTrend, GetFuturesTermStructure, GetStockKLine} from '../../wailsjs/go/main/App'
 
 const props = defineProps({
   variety: {
@@ -32,6 +32,9 @@ const currentVariety = ref(props.variety)
 const loading = ref(false)
 const summary = ref(null)
 const metaInfo = ref(null)
+const termStructure = ref(null)
+const loadError = ref('')
+const termError = ref('')
 const chartRef = ref(null)
 let chartInstance = null
 let resizeHandler = null
@@ -69,12 +72,52 @@ function normalizeDate(s) {
   return String(s).slice(0, 10)
 }
 
+function signed(v, digits = 2) {
+  const n = Number(v) || 0
+  return (n > 0 ? '+' : '') + n.toFixed(digits)
+}
+
+function signedInt(v) {
+  const n = Number(v) || 0
+  return (n > 0 ? '+' : '') + n.toLocaleString()
+}
+
+function annualizedText(v) {
+  const n = Number(v) || 0
+  return n ? `${signed(n)}%（${n < 0 ? '贴水' : '升水'}）` : '—'
+}
+
+// 结构判读：比较近月与远月年化贴水率，判断是整体贴水还是只有近月紧。
+function termSummaryText() {
+  const pts = (termStructure.value && termStructure.value.points) || []
+  if (pts.length < 2) return ''
+  const a = Number(pts[0].annualizedRate) || 0
+  const b = Number(pts[pts.length - 1].annualizedRate) || 0
+  if (!a || !b) return ''
+  const diff = Math.abs(a) - Math.abs(b)
+  const desc = diff > 0.5 ? '近月贴水更紧' : (diff < -0.5 ? '远月贴水更紧' : '各期限贴水接近')
+  return `近月 ${signed(a)}% → 远月 ${signed(b)}%，${desc}`
+}
+
 async function loadData() {
   loading.value = true
   summary.value = null
   metaInfo.value = null
+  termStructure.value = null
+  loadError.value = ''
+  termError.value = ''
   if (chartInstance) chartInstance.showLoading()
   try {
+    // 防御式并发：期限结构绑定缺失或后端报错都不能中断持仓趋势主流程
+    const termPromise = Promise.resolve()
+      .then(() => (typeof GetFuturesTermStructure === 'function'
+        ? GetFuturesTermStructure(currentVariety.value)
+        : null))
+      .catch(e => {
+        termError.value = '期限结构接口调用失败：' + (e && e.message ? e.message : String(e))
+        console.warn('期指多空：期限结构获取失败', e)
+        return null
+      })
     const resp = await GetFuturesPositionTrend(currentVariety.value, '', props.days)
     if (!resp || !resp.rows || resp.rows.length === 0) {
       if (chartInstance) {
@@ -102,7 +145,12 @@ async function loadData() {
     }
 
     render(resp, kMap)
+    termStructure.value = await termPromise
+    if (!termStructure.value && !termError.value) {
+      termError.value = '期限结构接口未返回数据（在市合约列表获取失败或后端未绑定该方法）'
+    }
   } catch (e) {
+    loadError.value = (e && e.message) ? e.message : String(e)
     console.error('期指多空数据加载失败', e)
     if (chartInstance) chartInstance.hideLoading()
   }
@@ -246,7 +294,10 @@ function render(resp, kMap) {
       </div>
     </div>
 
-    <div v-if="summary" class="fp-summary">
+    <div class="fp-alert" v-if="loadError">数据加载失败：{{ loadError }}</div>
+    <div class="fp-alert" v-else-if="termError">期限结构提示：{{ termError }}（基差卡片与持仓图表不受影响）</div>
+
+    <div v-if="summary && metaInfo" class="fp-summary">
       <div class="fp-item">
         <div class="fp-label">最新交易日</div>
         <div class="fp-value">{{ summary.tradeDate }}</div>
@@ -274,8 +325,71 @@ function render(resp, kMap) {
         <div class="fp-value">{{ summary.indexClose.toFixed(2) }}</div>
       </div>
       <div class="fp-item" v-if="summary.basis">
-        <div class="fp-label">基差</div>
-        <div class="fp-value" :class="summary.basis >= 0 ? 'up' : 'down'">{{ summary.basis.toFixed(2) }}</div>
+        <div class="fp-label">基差（现货−结算）</div>
+        <div class="fp-value" :class="summary.basis >= 0 ? 'up' : 'down'">
+          {{ signed(summary.basis) }} 点
+          <span class="fp-sub" v-if="metaInfo.annualizedRate">
+            （{{ signed(metaInfo.annualizedRate) }}% 年化 · 距交割 {{ metaInfo.daysToExpiry }} 天）
+          </span>
+        </div>
+      </div>
+      <div class="fp-item">
+        <div class="fp-label">指数涨跌 / 会员持仓日变化</div>
+        <div class="fp-value">
+          <span :class="metaInfo.priceChange >= 0 ? 'up' : 'down'">{{ signed(metaInfo.priceChange) }}%</span>
+          <span class="fp-sub"> / {{ signedInt(metaInfo.oiChange) }} 手</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="fp-signal" v-if="metaInfo && metaInfo.positionSignal">
+      <n-tag size="small" :bordered="false" type="warning">{{ metaInfo.positionSignal }}</n-tag>
+      <span class="fp-signal-note">
+        主力 {{ metaInfo.contractCode }} · 最后交易日 {{ metaInfo.expiryDate || '—' }} · 持仓口径：前20会员多单+空单
+      </span>
+    </div>
+
+    <div class="fp-term" v-if="termStructure && termStructure.points && termStructure.points.length">
+      <div class="fp-term-head">
+        <span class="fp-term-title">期限结构</span>
+        <span class="fp-term-note">
+          现货 {{ termStructure.spotClose > 0 ? termStructure.spotClose.toFixed(2) : '—' }}
+          · 数据日 {{ termStructure.tradeDate }} · 按距交割天数排序
+        </span>
+      </div>
+      <div class="fp-term-scroll">
+        <table class="fp-term-table">
+          <thead>
+          <tr>
+            <th>合约</th>
+            <th>结算价</th>
+            <th>基差(点)</th>
+            <th>贴水率</th>
+            <th>年化贴水率</th>
+            <th>距交割</th>
+            <th>最后交易日</th>
+            <th>会员持仓(双边)</th>
+          </tr>
+          </thead>
+          <tbody>
+          <tr v-for="p in termStructure.points" :key="p.contract" :class="{'is-main': p.isMain}">
+            <td>
+              {{ p.contract }}<span v-if="p.isMain" class="fp-main-tag">主力</span>
+            </td>
+            <td>{{ p.settlePrice > 0 ? p.settlePrice.toFixed(2) : '—' }}</td>
+            <td :class="p.basis >= 0 ? 'up' : 'down'">{{ p.spotClose > 0 ? signed(p.basis) : '—' }}</td>
+            <td>{{ p.spotClose > 0 ? signed(p.basisRate) + '%' : '—' }}</td>
+            <td>{{ annualizedText(p.annualizedRate) }}</td>
+            <td>{{ p.daysToExpiry > 0 ? p.daysToExpiry + ' 天' : '—' }}</td>
+            <td>{{ p.expiryDate || '—' }}</td>
+            <td>{{ p.openInterest ? p.openInterest.toLocaleString() : '—' }}</td>
+          </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="fp-term-summary" v-if="termSummaryText()">{{ termSummaryText() }}</div>
+      <div class="fp-term-tip">
+        年化贴水率 = −(基差 / 现货收盘) × 365 / 距交割天数；负值表示期货贴水。所有合约共用同一现货收盘，曲线越陡说明近月贴水越紧。
       </div>
     </div>
 
@@ -284,7 +398,8 @@ function render(resp, kMap) {
       未获取到期指持仓数据（持仓数据约每交易日 17:30 后更新）
     </div>
     <div class="fp-tip">
-      上图：现货指数K线；下图：前20会员多单(红)/空单(绿)持仓与净持仓(黄线)。净空收窄/净多扩大通常偏多；增仓上涨趋势强化，减仓上涨多为空头回补——请与指数走势对照验证。
+      上图：现货指数K线；下图：前20会员多单(红)/空单(绿)持仓与净持仓(黄线)。净空收窄/净多扩大通常偏多；增仓上涨趋势强化，减仓上涨多为空头回补——请与指数走势对照验证。<br/>
+      口径：基差 = 对应现货指数收盘 − 合约结算价（正数 = 期货贴水）；「持仓量」为前20会员多单+空单双边合计，并非全市场持仓量；最后交易日按到期月第三个周五（节假日顺延）推算。
     </div>
   </div>
 </template>
@@ -307,6 +422,17 @@ function render(resp, kMap) {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.fp-alert {
+  margin: 6px 0 10px 4px;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #f5b70a;
+  border: 1px solid rgba(245, 183, 10, 0.35);
+  border-radius: 6px;
+  background: rgba(245, 183, 10, 0.08);
 }
 
 .fp-summary {
@@ -354,6 +480,104 @@ function render(resp, kMap) {
   font-size: 12px;
   opacity: 0.55;
   margin-top: 4px;
+  line-height: 1.6;
+}
+
+.fp-signal {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 0 10px 4px;
+}
+
+.fp-signal-note {
+  font-size: 12px;
+  opacity: 0.6;
+}
+
+.fp-term {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(128, 128, 128, 0.25);
+  border-radius: 8px;
+}
+
+.fp-term-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.fp-term-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.fp-term-note {
+  font-size: 12px;
+  opacity: 0.6;
+}
+
+.fp-term-scroll {
+  overflow-x: auto;
+}
+
+.fp-term-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.fp-term-table th,
+.fp-term-table td {
+  padding: 6px 10px;
+  text-align: right;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.18);
+}
+
+.fp-term-table th:first-child,
+.fp-term-table td:first-child {
+  text-align: left;
+}
+
+.fp-term-table th {
+  font-weight: 500;
+  opacity: 0.65;
+}
+
+.fp-term-table tr.is-main {
+  background: rgba(245, 183, 10, 0.10);
+}
+
+.fp-term-table .up {
+  color: #d03050;
+}
+
+.fp-term-table .down {
+  color: #18a058;
+}
+
+.fp-main-tag {
+  margin-left: 6px;
+  font-size: 11px;
+  color: #f5b70a;
+}
+
+.fp-term-summary {
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #f5b70a;
+}
+
+.fp-term-tip {
+  margin-top: 8px;
+  font-size: 12px;
+  opacity: 0.55;
   line-height: 1.6;
 }
 </style>

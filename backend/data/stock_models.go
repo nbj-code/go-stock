@@ -485,6 +485,15 @@ type FuturesPositionResp struct {
 	IndexCode    string               `json:"indexCode"`    // 对应现货指数代码：sh000300
 	Source       string               `json:"source"`       // 数据源：eastmoney / cffex
 	Rows         []FuturesPositionRow `json:"rows"`         // 按交易日升序
+
+	// 最新交易日的衍生指标：把"一个基差数字"变成可横向比较的贴水率与量价判读。
+	ExpiryDate     string  `json:"expiryDate"`     // 主力合约最后交易日 YYYY-MM-DD
+	DaysToExpiry   int     `json:"daysToExpiry"`   // 距交割自然日（数据交易日 → 交割日）
+	BasisRate      float64 `json:"basisRate"`      // 贴水率 % = 基差 / 现货收盘 * 100
+	AnnualizedRate float64 `json:"annualizedRate"` // 年化贴水率 % = -贴水率 * 365 / 距交割天数
+	OIChange       int64   `json:"oiChange"`       // 前20会员多单+空单日变化（手）
+	PriceChange    float64 `json:"priceChange"`    // 对应现货指数当日涨跌幅 %
+	PositionSignal string  `json:"positionSignal"` // 量价判读标签
 }
 
 // FuturesPositionBrief 期指持仓概要（供 AI 工具输出）

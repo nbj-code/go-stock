@@ -145,11 +145,33 @@ func (f *FuturesPositionApi) GetFuturesPositionTrend(variety, contract string, d
 		}
 	}
 
+	var result *stockdata.FuturesPositionResp
 	if resp := f.fetchEastMoneyTrend(meta, contract, days); resp != nil && len(resp.Rows) > 0 {
-		return resp
+		if applyIndexClose(resp.Rows, meta.indexCode, days) == 0 && meta.code != "IF" {
+			// 指数日K不可用时宁可隐藏数字（前端 v-if 自动不渲染），
+			// 也不要继续展示沪深300的收盘价与按它算出的错误基差。
+			for i := range resp.Rows {
+				resp.Rows[i].IndexClose = 0
+				resp.Rows[i].IndexChange = 0
+				resp.Rows[i].Basis = 0
+			}
+			logger.SugaredLogger.Warnf("期指 %s 现货指数日K缺失，已隐藏指数收盘/基差", meta.code)
+		}
+		result = resp
+	} else {
+		logger.SugaredLogger.Warnf("GetFuturesPositionTrend eastmoney failed, fallback to cffex csv, variety=%s", key)
+		cffex := f.fetchCffexTrend(meta, contract, days)
+		if cffex != nil {
+			// 降级源无结算价，只补全现货指数收盘与指数涨跌，基差保持 0。
+			applyIndexClose(cffex.Rows, meta.indexCode, days)
+		}
+		result = cffex
 	}
-	logger.SugaredLogger.Warnf("GetFuturesPositionTrend eastmoney failed, fallback to cffex csv, variety=%s", key)
-	return f.fetchCffexTrend(meta, contract, days)
+	if result != nil {
+		// 统一在出口计算交割天数、年化贴水率与量价判读，两个数据源行为一致。
+		enrichFuturesPositionMetrics(result)
+	}
+	return result
 }
 
 // fetchEastMoneyTrend 东财数据中心 RPT_FUTU_NET_POSITION
@@ -203,6 +225,102 @@ func (f *FuturesPositionApi) fetchEastMoneyTrend(meta futuresVarietyMeta, contra
 		Source:       "eastmoney",
 		Rows:         rows,
 	}
+}
+
+// indexDailyClose 现货指数某个交易日的收盘价与涨跌幅。
+type indexDailyClose struct {
+	close  float64
+	change float64 // 涨跌幅，单位 %
+}
+
+// fetchIndexDailyClose 拉取对应现货指数的日K收盘价（key=YYYY-MM-DD）。
+// 东财 RPT_FUTU_NET_POSITION 的 CLOSE_PRICE / BASIS / CLOSE_PRICE_CHANGE 恒为沪深300，
+// 不随合约品种变化，因此 IH/IC/IM 必须用各自标的指数的日K自行计算。
+// 数据源与前端图表 GetStockKLine(indexCode) 一致（腾讯 fqkline），
+// 指数代码 sh000300 / sh000016 / sh000905 / sh000852 均可用。
+func fetchIndexDailyClose(indexCode string, days int) map[string]indexDailyClose {
+	out := map[string]indexDailyClose{}
+	if indexCode == "" {
+		return out
+	}
+	limit := days + 10 // 多取几根，保证首个交易日也能算出涨跌幅
+	if limit < 30 {
+		limit = 30
+	}
+	if limit > 800 {
+		limit = 800
+	}
+	u := fmt.Sprintf("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=%s,day,,,%d,qfq", indexCode, limit)
+	resp, err := httpclient.SharedHTTPClient.SetTimeout(10*time.Second).R().
+		SetHeader("Host", "web.ifzq.gtimg.cn").
+		SetHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36").
+		Get(u)
+	if err != nil || resp == nil {
+		logger.SugaredLogger.Warnf("期指现货指数日K获取失败 %s: %v", indexCode, err)
+		return out
+	}
+	root := gjson.ParseBytes(resp.Body())
+	if code := root.Get("code").Int(); code != 0 {
+		logger.SugaredLogger.Warnf("期指现货指数日K返回异常 %s: code=%d", indexCode, code)
+		return out
+	}
+	data := root.Get("data").Get(indexCode)
+	bars := data.Get("qfqday").Array()
+	if len(bars) == 0 {
+		bars = data.Get("day").Array()
+	}
+	var prev float64
+	for _, bar := range bars {
+		cols := bar.Array() // [日期, 开, 收, 高, 低, 成交量]
+		if len(cols) < 3 {
+			continue
+		}
+		d := cols[0].String()
+		if len(d) > 10 {
+			d = d[:10]
+		}
+		c := cols[2].Float()
+		if c <= 0 {
+			continue
+		}
+		chg := 0.0
+		if prev > 0 {
+			chg = (c - prev) / prev * 100
+		}
+		out[d] = indexDailyClose{close: c, change: chg}
+		prev = c
+	}
+	return out
+}
+
+// applyIndexCloseFrom 按交易日把指数真实收盘/涨跌幅/基差写入持仓行，返回成功覆盖的行数。
+// 基差符号沿用东财约定（指数 - 结算价），保证 IF 的显示值不变。
+func applyIndexCloseFrom(rows []stockdata.FuturesPositionRow, closes map[string]indexDailyClose) int {
+	fixed := 0
+	for i := range rows {
+		d := rows[i].TradeDate
+		if len(d) > 10 {
+			d = d[:10]
+		}
+		c, ok := closes[d]
+		if !ok || c.close <= 0 {
+			continue
+		}
+		rows[i].IndexClose = c.close
+		rows[i].IndexChange = c.change
+		if rows[i].SettlePrice > 0 {
+			rows[i].Basis = c.close - rows[i].SettlePrice
+		} else {
+			rows[i].Basis = 0 // 中金所降级源无结算价，不计算基差
+		}
+		fixed++
+	}
+	return fixed
+}
+
+// applyIndexClose 拉取对应现货指数日K并覆盖东财恒为沪深300的三个字段。
+func applyIndexClose(rows []stockdata.FuturesPositionRow, indexCode string, days int) int {
+	return applyIndexCloseFrom(rows, fetchIndexDailyClose(indexCode, days))
 }
 
 // fetchCffexTrend 中金所官网 CSV 降级源：逐日拉取并汇总前20会员多空单。
