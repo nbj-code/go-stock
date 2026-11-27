@@ -37,6 +37,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	godebug "runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -3653,6 +3654,12 @@ func (a *App) GetFuturesPositionTrend(variety string, contract string, days int)
 	return stockapi.NewFuturesPositionApi().GetFuturesPositionTrend(variety, contract, days)
 }
 
+// GetFuturesTermStructure 获取同品种全部在市合约的期限结构（按距交割天数升序），
+// 含各合约结算价、基差、贴水率、年化贴水率与前20会员双边持仓。
+func (a *App) GetFuturesTermStructure(variety string) *stockapi.FuturesTermStructureResp {
+	return stockapi.NewFuturesPositionApi().GetFuturesTermStructure(variety)
+}
+
 // GetFuturesMemberRank 获取股指期货某交易日前20会员持仓明细龙虎榜（中金所官网）。
 // variety 支持 IF/IH/IC/IM；tradeDate 格式 YYYY-MM-DD，为空取最近一个交易日。
 func (a *App) GetFuturesMemberRank(variety string, tradeDate string) []data.FuturesMemberRank {
@@ -4702,6 +4709,11 @@ func (a *App) GetCronTaskTypes() []lo.Tuple2[string, string] {
 //	@param agentMode AI 分析模式（""=自动/react/plan_execute/deepagents）
 func (a *App) GenerateDailyReviewNow(date string, aiConfigId int, sysPromptId int, agentMode string) string {
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.SugaredLogger.Errorf("手动生成复盘报告 panic: %v\n%s", r, godebug.Stack())
+			}
+		}()
 		_, err := agent.NewDailyReviewApi().GenerateDailyReview(a.ctx, date, agent.FirstAiConfigId(aiConfigId), sysPromptId, false, agentMode, "manual")
 		if err != nil {
 			logger.SugaredLogger.Errorf("手动生成复盘报告失败：%v", err)

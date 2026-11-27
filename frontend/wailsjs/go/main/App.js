@@ -690,6 +690,10 @@ export function GetFuturesPositionTrend(arg1, arg2, arg3) {
   return window['go']['main']['App']['GetFuturesPositionTrend'](arg1, arg2, arg3);
 }
 
+export function GetFuturesTermStructure(arg1) {
+  return window['go']['main']['App']['GetFuturesTermStructure'](arg1);
+}
+
 export function GetGlobalIndexTrend(arg1) {
   return window['go']['main']['App']['GetGlobalIndexTrend'](arg1);
 }

@@ -230,7 +230,9 @@ func (receiver StockDataApi) GetStockCodeRealTimeData(StockCodes ...string) (*[]
 		for _, data := range dataStr {
 			stockData, err := ParseTxStockData(data)
 			if err != nil {
-				logger.SugaredLogger.Error(err.Error())
+				if !errors.Is(err, ErrNoQuoteData) {
+					logger.SugaredLogger.Error(err.Error())
+				}
 				continue
 			}
 			if stockData == nil {
@@ -716,6 +718,10 @@ func (receiver StockDataApi) GetFollowedStockByStockCode(code string) stockdata.
 	return result
 }
 
+// ErrNoQuoteData 表示行情接口正常返回、但该代码无对应行情（如腾讯 v_pv_none_match），
+// 属于预期情况；调用方应静默跳过，不应按故障打 ERROR 日志。
+var ErrNoQuoteData = errors.New("no quote data")
+
 func ParseTxStockData(data string) (*stockdata.StockInfo, error) {
 	//v_r_hk09660="100~地平线机器人-W~09660~6.240~5.690~5.800~192659034.0~0~0~6.240~0~0~0~0~0~0~0~0~0~6.240~0~0~0~0~0~0~0~0~0~192659034.0~2025/04/29
 	//13:41:04~0.550~9.67~6.450~5.710~6.240~192659034.0~1180471843.140~0~32.51~~0~0~13.01~691.1364~823.6983~HORIZONROBOT-W~0.00~10.380~3.320~1.07~-16.03~0~0~0~0~0~32.51~6.40~1.74~600~73.33~17.96~GP~19.70~11.51~-0.95~-18.54~44.44~13200293682.00~11075904412.00~32.51~0.000~6.127~56.39~HKD~1~30";
@@ -726,10 +732,22 @@ func ParseTxStockData(data string) (*stockdata.StockInfo, error) {
 	if len(datas) < 2 {
 		return nil, fmt.Errorf("invalid data format")
 	}
-	var result map[string]string
-	var err error
-	if strutil.ContainsAny(datas[0], []string{"v_r_hk", "v_hk", "v_sz", "v_sh", "v_bj"}) {
-		result, err = ParseTxHKStockData(datas)
+	// 腾讯行情接口偶发返回非行情数据块（如 v_pv_none_match、JSONP 回调、错误页片段）。
+	// 必须显式拒绝：否则 result 保持 nil，json.Marshal 得到 "null"，再 Unmarshal 到
+	// **StockInfo 会把指针本身置 nil，下面访问 stockInfo.Code 即空指针 panic（复盘闪退根因）。
+	// v_bj 为北交所行情前缀（upstream 新增），一并放行。
+	if !strutil.ContainsAny(datas[0], []string{"v_r_hk", "v_hk", "v_sz", "v_sh", "v_bj"}) {
+		if datas[0] == "v_pv_none_match" {
+			return nil, fmt.Errorf("%w: %q", ErrNoQuoteData, datas[0])
+		}
+		return nil, fmt.Errorf("unexpected quote data prefix: %q", datas[0])
+	}
+	result, err := ParseTxHKStockData(datas)
+	if err != nil {
+		return nil, fmt.Errorf("parse quote data: %w", err)
+	}
+	if len(result) == 0 {
+		return nil, fmt.Errorf("empty quote data")
 	}
 
 	//logger.SugaredLogger.Infof("股票数据解析完成: %v", result)
@@ -740,10 +758,13 @@ func ParseTxStockData(data string) (*stockdata.StockInfo, error) {
 	}
 	//logger.SugaredLogger.Infof("股票数据解析完成marshal: %s", marshal)
 	stockInfo := &stockdata.StockInfo{}
-	err = json.Unmarshal(marshal, &stockInfo)
-	if err != nil {
+	// 传一级指针（而非 &stockInfo）：JSON 为 null 时不会把指针置 nil
+	if err = json.Unmarshal(marshal, stockInfo); err != nil {
 		logger.SugaredLogger.Errorf("json.Unmarshal error:%s", err.Error())
 		return nil, err
+	}
+	if stockInfo == nil {
+		return nil, fmt.Errorf("nil stock info")
 	}
 	//logger.SugaredLogger.Infof("股票数据解析完成stockInfo: %+v", stockInfo)
 
