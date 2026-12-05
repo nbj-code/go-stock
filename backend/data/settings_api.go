@@ -15,21 +15,42 @@ import (
 
 // DefaultPromptPlazaApiBase 广场服务默认接口域名（定制版不允许修改）。
 // 提示词/技能广场、分析报告分享等所有客户端↔服务端交互统一走此地址。
-const DefaultPromptPlazaApiBase = "https://proxy.sparkmemory.top/api"
+const DefaultPromptPlazaApiBase = "https://sparkmemory.top/api"
 
-// PromptPlazaApiFallbacks 广场服务回退地址：默认地址网络层不可用（超时/连接失败）时按顺序回退。
+// PromptPlazaApiOptions 设置页可选的广场服务地址白名单（含默认地址与可选域名），随 GetSettingConfig 下发给前端渲染下拉。
+var PromptPlazaApiOptions = []string{
+	DefaultPromptPlazaApiBase,
+	"https://proxy.sparkmemory.top/api",
+	"https://go-stock.sparkmemory.top/api",
+	"https://stock.sparkmemory.top/api",
+}
+
+// PromptPlazaApiFallbacks 广场服务回退地址：选中地址网络层不可用（超时/连接失败）时按顺序回退。
 var PromptPlazaApiFallbacks = []string{
 	"https://go-stock.sparkmemory.top/api",
 	"https://stock.sparkmemory.top/api",
 }
 
-// PromptPlazaApiBases 返回广场请求的候选地址列表：默认地址优先，其余按顺序兜底。
-// primary 为配置值（定制版固定等于默认地址），为空时忽略；重复地址去重，避免重复请求。
+// normalizePromptPlazaApiBase 校验广场服务地址：仅接受 PromptPlazaApiOptions 白名单内的值（忽略大小写与末尾斜杠差异），
+// 空值/非法值一律回退默认地址，杜绝任意域名注入。
+func normalizePromptPlazaApiBase(value string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(value), "/")
+	for _, opt := range PromptPlazaApiOptions {
+		if strings.EqualFold(trimmed, strings.TrimRight(opt, "/")) {
+			return opt
+		}
+	}
+	return DefaultPromptPlazaApiBase
+}
+
+// PromptPlazaApiBases 返回广场请求的候选地址列表：选中地址优先，默认地址与其余按顺序兜底。
+// primary 为配置值（设置页从 PromptPlazaApiOptions 中选择），为空时忽略；重复地址去重，避免重复请求。
 func PromptPlazaApiBases(primary string) []string {
-	bases := []string{DefaultPromptPlazaApiBase}
+	bases := make([]string, 0, len(PromptPlazaApiFallbacks)+2)
 	if primary = strings.TrimSpace(primary); primary != "" {
 		bases = append(bases, primary)
 	}
+	bases = append(bases, DefaultPromptPlazaApiBase)
 	bases = append(bases, PromptPlazaApiFallbacks...)
 	return lo.Uniq(bases)
 }
@@ -88,6 +109,18 @@ type Settings struct {
 	// EnableContracts 控制「合约行情」独立页面与菜单项的显隐：展示币安 USDT-M 永续（加密）
 	// 与 Bitget 美股永续（RWA）全部合约。默认开启，可在设置页关闭。
 	EnableContracts bool `json:"enableContracts" gorm:"column:enable_contracts;default:true"`
+	// 币安 USDT-M 合约交易 API 凭证（实盘，主网 fapi.binance.com）。
+	// 签名认证需要 API Key + Secret Key（HMAC-SHA256），密钥需在币安后台开通「合约」交易权限；
+	// 建议 API Key 绑定本机出口 IP 白名单（未绑定时币安对部分敏感操作有额外限制）。
+	BinanceApiKey    string `json:"binanceApiKey" gorm:"column:binance_api_key"`
+	BinanceSecretKey string `json:"binanceSecretKey" gorm:"column:binance_secret_key"`
+	// 币安模拟盘（testnet.binancefuture.com）API 凭证。币安测试网与主网的 API 密钥完全独立
+	//（需在 testnet.binancefuture.com 单独注册申请），与上面实盘密钥互不通用，按环境显式选用。
+	BinanceTestApiKey    string `json:"binanceTestApiKey" gorm:"column:binance_test_api_key"`
+	BinanceTestSecretKey string `json:"binanceTestSecretKey" gorm:"column:binance_test_secret_key"`
+	// BinanceEnableTrade 交易开关：关闭（默认）时 AI 仅能查询余额/持仓/订单，
+	// 下单与撤单请求直接拒绝；开启后 AI 助手与交易面板才可执行交易操作。
+	BinanceEnableTrade bool `json:"binanceEnableTrade" gorm:"column:binance_enable_trade;default:false"`
 	// OKX 交易 API 凭证（欧易）。签名认证需要 APIKey + SecretKey + Passphrase（创建密钥时设置的「口令」，
 	// 非备注名）。密钥需在 OKX 后台绑定本机出口 IP 白名单，否则私有接口会返回 IP 不可用错误。
 	OKXApiKey     string `json:"okxApiKey" gorm:"column:okx_api_key"`
@@ -371,7 +404,8 @@ func (AIConfig) TableName() string {
 
 type SettingConfig struct {
 	*Settings
-	AiConfigs []*AIConfig `json:"aiConfigs"`
+	AiConfigs             []*AIConfig `json:"aiConfigs"`
+	PromptPlazaApiOptions []string    `json:"promptPlazaApiOptions"`
 }
 
 func (c *SettingConfig) GetAIConfigThinking(aiConfigId int) bool {
@@ -405,6 +439,8 @@ func UpdateConfig(s *SettingConfig) string {
 	if s.Settings == nil {
 		return "保存失败: 配置数据为空"
 	}
+	// 广场服务地址仅接受白名单内的可选域名（见 PromptPlazaApiOptions），非法值回退默认地址
+	s.PromptPlazaApiBase = normalizePromptPlazaApiBase(s.PromptPlazaApiBase)
 	count := int64(0)
 	db.Dao.Model(&Settings{}).Count(&count)
 	if count > 0 {
@@ -449,6 +485,11 @@ func UpdateConfig(s *SettingConfig) string {
 			"binance_proxy":                 s.BinanceProxy,
 			"bitget_proxy":                  s.BitgetProxy,
 			"enable_contracts":              s.EnableContracts,
+			"binance_api_key":               s.BinanceApiKey,
+			"binance_secret_key":            s.BinanceSecretKey,
+			"binance_test_api_key":          s.BinanceTestApiKey,
+			"binance_test_secret_key":       s.BinanceTestSecretKey,
+			"binance_enable_trade":          s.BinanceEnableTrade,
 			"okx_api_key":                   s.OKXApiKey,
 			"okx_secret_key":                s.OKXSecretKey,
 			"okx_passphrase":                s.OKXPassphrase,
@@ -501,7 +542,7 @@ func UpdateConfig(s *SettingConfig) string {
 			"deepseek_search_api_key":       s.DeepSeekSearchApiKey,
 			"window_width":                  s.WindowWidth,
 			"window_height":                 s.WindowHeight,
-			"prompt_plaza_api_base":         DefaultPromptPlazaApiBase, // 固定值，不信任提交内容
+			"prompt_plaza_api_base":         normalizePromptPlazaApiBase(s.PromptPlazaApiBase), // 仅接受白名单内地址，非法值回退默认
 			// 注意：long_term_memory_ai_config_id / profile_learn_ai_config_id 不在此更新。
 			// 主设置页（settings.vue）构造的表单不含这两个字段，提交时为零值，
 			// 若在此写库会把知识库页/画像页设置的绑定服务静默重置为 0（自动模式）。
@@ -668,11 +709,12 @@ func GetSettingConfig() *SettingConfig {
 		settings.BrowserPoolSize = 1
 	}
 	settings.EnableAgent = false
-	// 广场服务地址固定（定制版不可修改），无视 DB 历史值
-	settings.PromptPlazaApiBase = DefaultPromptPlazaApiBase
+	// 广场服务地址仅允许从可选域名中选择（见 PromptPlazaApiOptions），DB 历史值/非法值回退默认地址
+	settings.PromptPlazaApiBase = normalizePromptPlazaApiBase(settings.PromptPlazaApiBase)
 
 	settingConfig.Settings = settings
 	settingConfig.AiConfigs = aiConfigs
+	settingConfig.PromptPlazaApiOptions = PromptPlazaApiOptions
 
 	return settingConfig
 }
