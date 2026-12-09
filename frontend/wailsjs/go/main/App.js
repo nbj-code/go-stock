@@ -790,6 +790,10 @@ export function GetLhbSeatDetail(arg1, arg2) {
   return window['go']['main']['App']['GetLhbSeatDetail'](arg1, arg2);
 }
 
+export function GetLocalAPIStatus() {
+  return window['go']['main']['App']['GetLocalAPIStatus']();
+}
+
 export function GetLongTermMemoryAiConfigId() {
   return window['go']['main']['App']['GetLongTermMemoryAiConfigId']();
 }
@@ -1114,6 +1118,10 @@ export function GetTdxUnusualEventList(arg1) {
   return window['go']['main']['App']['GetTdxUnusualEventList'](arg1);
 }
 
+export function GetTdxUnusualStockProfile(arg1, arg2) {
+  return window['go']['main']['App']['GetTdxUnusualStockProfile'](arg1, arg2);
+}
+
 export function GetTdxUnusualTypeLeaders(arg1, arg2) {
   return window['go']['main']['App']['GetTdxUnusualTypeLeaders'](arg1, arg2);
 }
@@ -1378,6 +1386,10 @@ export function RefreshHotMoneySeats(arg1) {
   return window['go']['main']['App']['RefreshHotMoneySeats'](arg1);
 }
 
+export function RegenerateLocalAPIToken() {
+  return window['go']['main']['App']['RegenerateLocalAPIToken']();
+}
+
 export function RelearnUserProfile() {
   return window['go']['main']['App']['RelearnUserProfile']();
 }
@@ -1544,6 +1556,18 @@ export function SetBinanceLeverageEnv(arg1, arg2, arg3) {
 
 export function SetCostPriceAndVolume(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetCostPriceAndVolume'](arg1, arg2, arg3);
+}
+
+export function SetLocalAPIDomains(arg1) {
+  return window['go']['main']['App']['SetLocalAPIDomains'](arg1);
+}
+
+export function SetLocalAPIEnabled(arg1) {
+  return window['go']['main']['App']['SetLocalAPIEnabled'](arg1);
+}
+
+export function SetLocalAPIWriteEnabled(arg1) {
+  return window['go']['main']['App']['SetLocalAPIWriteEnabled'](arg1);
 }
 
 export function SetLongTermMemoryAiConfigId(arg1) {

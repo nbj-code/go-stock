@@ -8,6 +8,7 @@ import {futures} from '../models';
 import {main} from '../models';
 import {lo} from '../models';
 import {stock} from '../models';
+import {localapi} from '../models';
 
 export function AbortChatWithAgent():Promise<void>;
 
@@ -403,6 +404,8 @@ export function GetLhbDailySummary(arg1:string):Promise<models.LhbDailySummary>;
 
 export function GetLhbSeatDetail(arg1:string,arg2:string):Promise<models.LhbSeatDetailData>;
 
+export function GetLocalAPIStatus():Promise<localapi.Status>;
+
 export function GetLongTermMemoryAiConfigId():Promise<number>;
 
 export function GetLongTermMemoryInfo():Promise<agent.LTMInfo>;
@@ -565,6 +568,8 @@ export function GetTdxUnusualDashboard(arg1:number,arg2:number):Promise<data.Tdx
 
 export function GetTdxUnusualEventList(arg1:Record<string, any>):Promise<data.TdxUnusualEventPage>;
 
+export function GetTdxUnusualStockProfile(arg1:string,arg2:number):Promise<data.TdxUnusualStockProfile>;
+
 export function GetTdxUnusualTypeLeaders(arg1:number,arg2:number):Promise<Array<Record<string, any>>>;
 
 export function GetTdxUnusualTypeOptions():Promise<Array<string>>;
@@ -697,6 +702,8 @@ export function RefreshHistoryTdxTransactionData(arg1:string,arg2:string):Promis
 
 export function RefreshHotMoneySeats(arg1:string):Promise<void>;
 
+export function RegenerateLocalAPIToken():Promise<string>;
+
 export function RelearnUserProfile():Promise<string>;
 
 export function RemoveConcept(arg1:number):Promise<string>;
@@ -780,6 +787,12 @@ export function SetAlarmChangePercent(arg1:number,arg2:number,arg3:string):Promi
 export function SetBinanceLeverageEnv(arg1:boolean,arg2:string,arg3:string):Promise<futures.BinanceLeverageResult>;
 
 export function SetCostPriceAndVolume(arg1:string,arg2:number,arg3:number):Promise<string>;
+
+export function SetLocalAPIDomains(arg1:Array<string>):Promise<void>;
+
+export function SetLocalAPIEnabled(arg1:boolean):Promise<void>;
+
+export function SetLocalAPIWriteEnabled(arg1:boolean):Promise<void>;
 
 export function SetLongTermMemoryAiConfigId(arg1:number):Promise<void>;
 
