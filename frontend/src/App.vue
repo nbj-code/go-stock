@@ -29,8 +29,13 @@ import {
   StatsChartOutline, SwapHorizontalOutline,
   Wallet, WarningOutline, TimeOutline, SearchOutline, BookmarkOutline,
 } from '@vicons/ionicons5'
-import {AnalyzeSentiment, GetConfig, GetEffectiveSponsorVip, GetGroupList, GetVersionInfo, IsTradingTime, IsHKTradingTime, IsUSTradingTime, RestartApp} from "../wailsjs/go/main/App";
+import { GetConfig, GetEffectiveSponsorVip, GetVersionInfo } from '../wailsjs/go/main/SystemService'
+import { GetGroupList } from '../wailsjs/go/main/StockService'
+import { RestartApp } from '../wailsjs/go/main/SystemService'
+import { IsTradingTime, IsHKTradingTime, IsUSTradingTime } from '../wailsjs/go/main/MarketService'
+import { AnalyzeSentiment } from '../wailsjs/go/main/AgentService';
 import FloatingAiAssistant from "./components/FloatingAiAssistant.vue";
+import DanmuChatDrawer from "./components/DanmuChatDrawer.vue";
 import FloatingAgentAssistant from "./components/FloatingAgentAssistant.vue";
 import SignalMonitorPanel from "./components/SignalMonitorPanel.vue";
 import {Dragon, Fire, FirefoxBrowser, Gripfire, Robot} from "@vicons/fa";
@@ -40,6 +45,7 @@ import {AppsList20Regular, BoxSearch20Regular,SlideHide24Filled, CommentNote20Fi
 import {FireFilled, MoneyCollectOutlined, NotificationFilled, StockOutlined} from "@vicons/antd";
 import {renderMarkdown} from './markdown';
 import { getEffectiveVip } from './utils/vipStatus'
+import { usePolling } from './utils/usePolling'
 
 
 
@@ -71,7 +77,10 @@ const telegraph = ref([])
 const groupList = ref([])
 const officialStatement= ref("")
 const marketStatus = ref('')
-let marketStatusTimer = null
+const marketStatusTimer = usePolling(() => {
+  refreshMotto()
+  updateMarketStatus()
+}, 60000)
 
 const downloadState = ref({
   active: false, percentage: 0, speed: 0, avgSpeed: 0,
@@ -1459,10 +1468,7 @@ setTimeout(() => {
 }, 8000)
 
 onBeforeUnmount(() => {
-  if (marketStatusTimer) {
-    clearInterval(marketStatusTimer)
-    marketStatusTimer = null
-  }
+  marketStatusTimer.stop()
   EventsOff("realtime_profit")
   EventsOff("loadingMsg")
   EventsOff("telegraph")
@@ -1546,10 +1552,7 @@ onBeforeMount(() => {
 
 onMounted(() => {
   updateMarketStatus()
-  marketStatusTimer = setInterval(() => {
-    refreshMotto()
-    updateMarketStatus()
-  }, 60000)
+  marketStatusTimer.start()
   GetConfig().then((res) => {
     if (res.enableNews) {
       enableNews.value = true
@@ -1773,6 +1776,7 @@ onMounted(() => {
             >
 <!--              <FloatingAiAssistant />-->
               <FloatingAgentAssistant />
+              <DanmuChatDrawer />
               <!-- 信号监控面板在 custom 编译中保留（面板内部自行隐藏 OKX 双池页签与自动交易流水）；
                    普通编译完整显示 -->
               <SignalMonitorPanel />

@@ -5,12 +5,10 @@ import {
   NSelect, NSpace, NSpin, NTag, NTooltip, useMessage
 } from 'naive-ui'
 import {EventsOff, EventsOn} from '../../wailsjs/runtime'
-import {
-  DeleteDailyReview, GenerateDailyReviewNow, GetAiConfigs, GetConfig,
-  GetDailyReviewByDate, GetDailyReviewList, GetPromptTemplates
-} from '../../wailsjs/go/main/App'
-import {MdPreview} from 'md-editor-v3'
-import 'md-editor-v3/lib/preview.css'
+import { GetConfig } from '../../wailsjs/go/main/SystemService'
+import { GetAiConfigs, GetPromptTemplates } from '../../wailsjs/go/main/AgentService'
+import { DeleteDailyReview, GenerateDailyReviewNow, GetDailyReviewByDate, GetDailyReviewList } from '../../wailsjs/go/main/StrategyService'
+import { AsyncMdPreview, AsyncMdEditor } from '../utils/mdEditorAsync'
 
 const message = useMessage()
 
@@ -401,7 +399,7 @@ onUnmounted(() => {
           <n-spin :size="14"/>
           <span>AI 正在流式生成复盘报告，以下为实时内容…</span>
         </div>
-        <MdPreview :theme="mdTheme" :model-value="streamingContent"
+        <AsyncMdPreview :theme="mdTheme" :model-value="streamingContent"
                    editor-id="daily-review-streaming"/>
       </template>
       <n-spin v-else :show="isGenerating">
@@ -410,7 +408,7 @@ onUnmounted(() => {
           <div style="color: #666; font-size: 12px; margin-top: 6px">生成完成后将自动展示（也可在定时任务中查看执行记录）</div>
         </div>
         <div v-else-if="report && report.content" style="min-height: 200px">
-          <MdPreview :theme="mdTheme" :model-value="report.content"
+          <AsyncMdPreview :theme="mdTheme" :model-value="report.content"
                      editor-id="daily-review-content"/>
         </div>
         <n-empty v-else description="当日暂无复盘报告" style="padding: 60px 0">

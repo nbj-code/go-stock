@@ -26,6 +26,7 @@ import (
 	"go-stock/backend/models"
 	"go-stock/backend/util"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -325,38 +326,31 @@ func (s *SystemService) CheckUpdate(flag int) {
 	if releaseVersion.TagName != Version {
 		emitStatus("preparing", "发现新版本 "+releaseVersion.TagName+"，正在准备更新...")
 
-		tag := &models.Tag{}
-		tagResp, tagErr := apiClient.R().
-			SetHeaders(githubApiHeaders).
-			SetResult(tag).
-			Get("https://api.github.com/repos/ArvinLovegood/go-stock/git/ref/tags/" + releaseVersion.TagName)
-		if tagErr == nil && tagResp.StatusCode() == 200 && tag.Object.Url != "" {
-			releaseVersion.Tag = *tag
+		// tag/commit 元数据仅用于构建更新说明文案，与代理测速互不依赖，
+		// 并行拉取可省去两次串行 API 往返（GitHub 慢链路下效果明显）
+		var tagInfo *models.Tag
+		var commitInfo *models.Commit
+		metaDone := make(chan struct{})
+		go func() {
+			defer close(metaDone)
+			tag := &models.Tag{}
+			tagResp, tagErr := apiClient.R().
+				SetHeaders(githubApiHeaders).
+				SetResult(tag).
+				Get("https://api.github.com/repos/ArvinLovegood/go-stock/git/ref/tags/" + releaseVersion.TagName)
+			if tagErr != nil || tagResp.StatusCode() != 200 || tag.Object.Url == "" {
+				return
+			}
+			tagInfo = tag
 			commit := &models.Commit{}
 			commitResp, commitErr := apiClient.R().
 				SetHeaders(githubApiHeaders).
 				SetResult(commit).
 				Get(tag.Object.Url)
 			if commitErr == nil && commitResp.StatusCode() == 200 {
-				releaseVersion.Commit = *commit
+				commitInfo = commit
 			}
-		}
-
-		// 优先展示 Release 说明（Body），仅当其为空时才回退到 tag 指向的提交信息，
-		// 否则版本提交（如 "release: vX.Y.Z"）会覆盖真正的更新内容。
-		// 提交信息为无意义的版本号提交（如 "release: v2026.11.27.2"）时同样视为空，
-		// 避免通知里只显示一个版本号而没有更新内容。
-		commitMessage := strings.TrimSpace(releaseVersion.Body)
-		if commitMessage == "" && releaseVersion.Commit.Message != "" {
-			msg := strings.TrimSpace(releaseVersion.Commit.Message)
-			if !isTrivialReleaseCommit(msg, releaseVersion.TagName) {
-				commitMessage = msg
-			}
-		}
-		if commitMessage == "" {
-			// Body 与提交信息均无有效内容时给出引导文案，避免通知里除进度条外一片空白
-			commitMessage = "本次更新详情请前往 GitHub 发布页查看。"
-		}
+		}()
 
 		downloadUrl := ""
 		assetName := ""
@@ -433,6 +427,31 @@ func (s *SystemService) CheckUpdate(flag int) {
 			if len(ranked) > 0 {
 				bestProxy, proxySpeed = ranked[0].Proxy, ranked[0].Speed
 			}
+		}
+
+		// 代理测速期间 tag/commit 元数据已在后台拉取，这里汇合后再构建更新说明
+		<-metaDone
+		if tagInfo != nil {
+			releaseVersion.Tag = *tagInfo
+		}
+		if commitInfo != nil {
+			releaseVersion.Commit = *commitInfo
+		}
+
+		// 优先展示 Release 说明（Body），仅当其为空时才回退到 tag 指向的提交信息，
+		// 否则版本提交（如 "release: vX.Y.Z"）会覆盖真正的更新内容。
+		// 提交信息为无意义的版本号提交（如 "release: v2026.11.27.2"）时同样视为空，
+		// 避免通知里只显示一个版本号而没有更新内容。
+		commitMessage := strings.TrimSpace(releaseVersion.Body)
+		if commitMessage == "" && releaseVersion.Commit.Message != "" {
+			msg := strings.TrimSpace(releaseVersion.Commit.Message)
+			if !isTrivialReleaseCommit(msg, releaseVersion.TagName) {
+				commitMessage = msg
+			}
+		}
+		if commitMessage == "" {
+			// Body 与提交信息均无有效内容时给出引导文案，避免通知里除进度条外一片空白
+			commitMessage = "本次更新详情请前往 GitHub 发布页查看。"
 		}
 
 		var sources []downloadSource
@@ -1347,6 +1366,42 @@ func (s *SystemService) SaveAsMarkdown(stockCode, stockName string) string {
 	return "分析结果异常,无法保存。"
 }
 
+// SaveNewsAIMarkdown 保存资讯 AI 解读内容为 Markdown 文件（跨平台文件对话框）。
+func (s *SystemService) SaveNewsAIMarkdown(title, content string) string {
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return "内容为空,无法保存。"
+	}
+	name := strings.TrimSpace(title)
+	if name == "" {
+		name = "AI解读"
+	}
+	// 文件名中剔除 Windows 非法字符
+	name = strings.Map(func(r rune) rune {
+		if strings.ContainsRune(`\/:*?"<>|`, r) {
+			return -1
+		}
+		return r
+	}, name)
+	file, err := runtime.SaveFileDialog(s.app.ctx, runtime.SaveDialogOptions{
+		Title:           "保存为Markdown",
+		DefaultFilename: fmt.Sprintf("%s_AI解读_%s.md", name, time.Now().Format("2006-01-02_15_04_05")),
+		Filters: []runtime.FileFilter{
+			{
+				DisplayName: "Markdown",
+				Pattern:     "*.md;*.markdown",
+			},
+		},
+	})
+	if err != nil || file == "" {
+		return "已取消保存。"
+	}
+	if err := os.WriteFile(file, []byte(content), 0644); err != nil {
+		return "保存结果异常,无法保存。" + err.Error()
+	}
+	return "已保存至：" + file
+}
+
 // OpenURL
 //
 //	@Description:  跨平台打开默认浏览器
@@ -1480,4 +1535,91 @@ func (s *SystemService) ExportTableToXLSX(defaultFileName string, table data.Exp
 		return "", err
 	}
 	return filePath, nil
+}
+
+// 拆分自 app_common.go（方法体逐字保留，接收者 a 换成 s）
+func (s *SystemService) GetTimezone() map[string]any {
+	return map[string]any{
+		"offset":   8 * 60 * 60,
+		"location": "Asia/Shanghai",
+	}
+}
+
+// VacuumDatabase 手动压缩数据库文件（VACUUM），回收已清理数据占用的磁盘空间。
+// SQLite 的 DELETE 不归还磁盘空间，高频写入表长期清理后文件会远大于实际数据量，
+// 导致查询扫描页面数、磁盘 IO 放大而拖慢其它页面。
+// 注意：耗时较长且全程独占写锁，请在非交易时段执行，执行期间其它写入会排队等待。
+// SendDesktopNotification 发送系统桌面通知（Windows Toast / macOS 通知中心 / Linux beeep），
+// 受设置页「本地推送」开关控制。供 AI Agent 后台任务完成提醒等场景使用。
+// ExportSessionMarkdown 将 AI 助手会话导出为 Markdown 文件：弹出系统保存对话框由用户选择位置后写入。
+// 返回值："" 表示保存成功；"cancelled" 表示用户取消；其它文本为失败原因。
+// GetBloombergMarketNews fetches Bloomberg's market news RSS on demand.
+// GetLhbSeatDetail 查询个股某交易日龙虎榜买5卖5席位明细（游资/机构买卖数据）
+// GetLhbDailySummary 汇总某交易日龙虎榜游资/机构动向（当日游资买了啥卖了啥）
+// RefreshHotMoneySeats 从远程 URL 刷新游资席位名录（data/hot_money_seats.json）
+// GetHotMoneySeats 读取游资席位名录（游资名录维护页面）
+// SaveHotMoneySeats 保存游资席位名录（落盘并即时生效）
+// ResetHotMoneySeats 重置游资席位名录为内置数据
+// 拆分自 app_common.go（方法体逐字保留，接收者 a 换成 s）
+func (s *SystemService) VacuumDatabase() string {
+	res, err := db.Vacuum()
+	if err != nil {
+		logger.SugaredLogger.Errorf("VacuumDatabase error: %v", err)
+		return "数据库压缩失败：" + err.Error()
+	}
+	toMB := func(b int64) string { return fmt.Sprintf("%.1f MB", float64(b)/(1024*1024)) }
+	msg := fmt.Sprintf("数据库压缩完成：%s → %s，释放 %s，耗时 %.1f 秒",
+		toMB(res.BeforeBytes), toMB(res.AfterBytes), toMB(res.FreedBytes), res.DurationSec)
+	logger.SugaredLogger.Infof("VacuumDatabase success: %s (file=%s)", msg, res.FilePath)
+	return msg
+}
+
+// 拆分自 app_windows.go（方法体逐字保留，接收者 a 换成 s）
+func (s *SystemService) HideToTray() {
+	if s.app.ctx != nil {
+		runtime.WindowHide(s.app.ctx)
+	}
+}
+
+// 拆分自 app_windows.go（方法体逐字保留，接收者 a 换成 s）
+func (s *SystemService) ShowFromTray() {
+	if s.app.ctx != nil {
+		runtime.WindowShow(s.app.ctx)
+		runtime.WindowUnminimise(s.app.ctx)
+	}
+}
+
+// 拆分自 update_helper_windows.go（方法体逐字保留，接收者 a 换成 s）。
+// Windows 专有的 ShellExecuteW 实现见 update_helper_windows.go，其余平台为占位
+func (s *SystemService) RestartAsAdmin() error {
+	return restartAsAdmin()
+}
+
+// 拆分自 update_helper_windows.go（方法体逐字保留，接收者 a 换成 s）
+// RestartApp 以当前用户权限重启应用，用于加载已替换完成的新版本。
+// 通过 -wait-parent 参数让新进程等待当前进程退出后再启动（见 main.go），
+// 避免新进程被 Wails SingleInstanceLock 当作第二实例而直接退出
+// waitForProcessExit 等待指定进程退出（超时后返回），用于重启时等待旧实例释放单实例锁
+func (s *SystemService) RestartApp() error {
+	exePath, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	// 停止定时任务，减少收尾期间的新写入
+	if s.app.cron != nil {
+		s.app.cron.Stop()
+	}
+	cmd := exec.Command(exePath, buildRestartArgs()...)
+	// GUI 程序重启时避免闪烁控制台窗口（Windows 专有，见 update_helper_windows.go）
+	hideRestartConsole(cmd)
+	if err = cmd.Start(); err != nil {
+		logger.SugaredLogger.Errorf("restart app error: %s", err.Error())
+		return err
+	}
+	// os.Exit(0) 会跳过 defer：必须先合并 WAL 并关闭数据库再退出，
+	// 否则新进程启动时要全量扫描恢复巨型 WAL（实测 2.1GB 卡 db.Init 62 秒无窗口）
+	db.Close(20 * time.Second)
+	_ = logger.SugaredLogger.Sync()
+	os.Exit(0)
+	return nil
 }

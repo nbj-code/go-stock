@@ -1,6 +1,7 @@
 <script setup>
 import {onBeforeMount, onBeforeUnmount, onMounted, ref, computed} from 'vue'
-import {GetConfig, GetTelegraphList, ReFleshTelegraphList} from "../../wailsjs/go/main/App";
+import { GetConfig } from '../../wailsjs/go/main/SystemService'
+import { GetTelegraphList, ReFleshTelegraphList } from '../../wailsjs/go/main/MarketService';
 import {EventsOff, EventsOn} from "../../wailsjs/runtime";
 import {format} from 'date-fns';
 import {zhCN} from 'date-fns/locale';
@@ -11,6 +12,7 @@ import RzrqRank from "./RzrqRank.vue";
 import NewsList from "./newsList.vue";
 import BKFundFlowChart from "./bkFundFlowChart.vue";
 import ConceptFundFlowChart from "./conceptFundFlowChart.vue";
+import { usePolling } from '../utils/usePolling'
 
 const darkTheme = ref(false)
 const telegraphList = ref([])
@@ -30,7 +32,7 @@ function toggleFundFlow() {
   localStorage.setItem('fundFlowChartsVisible', fundFlowVisible.value ? '1' : '0')
 }
 
-let timer = null
+const clockTimer = usePolling(updateTime, 1000)
 
 onBeforeMount(() => {
   GetConfig().then(res => {
@@ -41,7 +43,7 @@ onBeforeMount(() => {
 })
 
 onMounted(() => {
-  timer = setInterval(updateTime, 1000)
+  clockTimer.start()
   GetTelegraphList("财联社电报").then(res => {
     telegraphList.value = res || []
   }).catch(err => {
@@ -58,9 +60,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  if (timer) {
-    clearInterval(timer)
-  }
+  clockTimer.stop()
   EventsOff("newTelegraph")
 })
 
@@ -117,10 +117,14 @@ function refreshTelegraph() {
 </template>
 
 <style scoped>
-.home-page-card :deep(.n-card-content),
-.home-page-body {
+.home-page-card :deep(.n-card-content) {
   height: 100%;
   min-height: 0;
+  /* 首页内容（图表 + 面板）超出视口时允许整页滚动 */
+  overflow-y: auto;
+}
+.home-page-body {
+  min-height: 100%;
 }
 .home-page-body {
   display: flex;
@@ -128,7 +132,8 @@ function refreshTelegraph() {
 }
 .home-page-panels {
   flex: 1 1 0;
-  min-height: 0;
+  /* 三列面板最小高度：避免被上方图表挤压到只剩两行内容（用户反馈 #6） */
+  min-height: 320px;
 }
 :deep(.thin-scroll) {
   scrollbar-width: none;

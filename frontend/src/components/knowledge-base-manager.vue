@@ -410,14 +410,14 @@
               <div class="thin-scroll" style="max-height: calc(92vh - 450px); overflow-y: auto;">
                 <div v-if="kbqaReasoning" style="margin-bottom: 8px; text-align: left">
                   <n-text depth="3" style="font-size: 12px">思考过程：</n-text>
-                  <MdPreview
+                  <AsyncMdPreview
                     :modelValue="kbqaReasoning"
                     :theme="mdTheme"
                     style="font-size: 0.92em; opacity: 0.75"
                   />
                 </div>
                 <div ref="kbqaAnswerWrapRef">
-                  <MdPreview
+                  <AsyncMdPreview
                     :modelValue="kbqaAnswer || (kbqaAnswering ? '正在生成...' : '')"
                     :theme="mdTheme"
                   />
@@ -782,21 +782,12 @@ import {
   LayoutSidebarLeftCollapse, LayoutSidebarRightCollapse,
   LayoutSidebarLeftExpand, LayoutSidebarRightExpand
 } from '@vicons/tabler'
-import {
-  ListKnowledgeBases, CreateKnowledgeBase, DeleteKnowledgeBase,
-  UploadKBFiles, AddKBDocument, SearchKnowledgeBase,
-  ListKBDocuments, ListKBDocumentsPaged, DeleteKBDocument, PickKBFilePaths, ListAIServicesForKB,
-  GetLongTermMemoryAiConfigId, SetLongTermMemoryAiConfigId,
-  GetLongTermMemoryRetentionSetting, SetLongTermMemoryRetentionSetting,
-  GetAllKBVectorizingStatuses, GetKBVectorizingStatus, GetKnowledgeBase,
-  GetLongTermMemoryInfo, SearchLongTermMemory,
-  SearchAllKnowledge, ChatWithAgentKBQA, AbortChatWithAgent, GetAiConfigs,
-  GetConfig, ShareText, SaveImage
-} from '../../wailsjs/go/main/App'
+import { GetConfig, ShareText, SaveImage } from '../../wailsjs/go/main/SystemService'
+import { ListKnowledgeBases, CreateKnowledgeBase, DeleteKnowledgeBase, UploadKBFiles, AddKBDocument, SearchKnowledgeBase, ListKBDocuments, ListKBDocumentsPaged, DeleteKBDocument, PickKBFilePaths, ListAIServicesForKB, GetLongTermMemoryAiConfigId, SetLongTermMemoryAiConfigId, GetLongTermMemoryRetentionSetting, SetLongTermMemoryRetentionSetting, GetAllKBVectorizingStatuses, GetKBVectorizingStatus, GetKnowledgeBase, GetLongTermMemoryInfo, SearchLongTermMemory, SearchAllKnowledge, GetAiConfigs } from '../../wailsjs/go/main/AgentService'
+import { ChatWithAgentKBQA, AbortChatWithAgent } from '../../wailsjs/go/main/AgentService'
 import html2canvas from 'html2canvas'
 import { EventsOn, EventsOff } from '../../wailsjs/runtime'
-import { MdPreview } from 'md-editor-v3'
-import 'md-editor-v3/lib/preview.css'
+import { AsyncMdPreview, AsyncMdEditor } from '../utils/mdEditorAsync'
 
 // md-editor 主题：跟随应用暗色设置（与 skill-manager 一致）
 const mdTheme = ref('light')

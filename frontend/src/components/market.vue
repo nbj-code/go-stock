@@ -1,26 +1,10 @@
 <script setup>
 import * as echarts from "echarts";
 import {computed, h, nextTick, onBeforeMount, onBeforeUnmount, onMounted,onUnmounted, ref} from 'vue'
-import {
-  GetAIResponseResult,
-  GetConfig,
-  GetIndustryRank,
-  GetPromptTemplates,
-  GetTelegraphList,
-  GlobalStockIndexes,
-  IsTradingTime,
-  IsHKTradingTime,
-  IsUSTradingTime,
-  OpenURL,
-  ReFleshTelegraphList,
-  SaveAIResponseResult,
-  SaveAsMarkdown,
-  ShareAnalysis,
-  SummaryStockNews,
-  AbortSummaryStockNewsByEvent,
-  GetVersionInfo,
-  GetAiConfigs,
-} from "../../wailsjs/go/main/App";
+import { GetConfig, OpenURL, SaveAsMarkdown, ShareAnalysis, GetVersionInfo } from '../../wailsjs/go/main/SystemService'
+import { GetIndustryRank, GetTelegraphList, GlobalStockIndexes, ReFleshTelegraphList, SummaryStockNews, AbortSummaryStockNewsByEvent } from '../../wailsjs/go/main/MarketService'
+import { GetAIResponseResult, GetPromptTemplates, SaveAIResponseResult, GetAiConfigs } from '../../wailsjs/go/main/AgentService'
+import { IsTradingTime, IsHKTradingTime, IsUSTradingTime } from '../../wailsjs/go/main/MarketService';
 import {EventsOff, EventsOn} from "../../wailsjs/runtime";
 import NewsList from "./newsList.vue";
 import PolicyNewsList from "./PolicyNewsList.vue";
@@ -28,8 +12,9 @@ import BloombergMarketNews from "./BloombergMarketNews.vue";
 import StockLightweightKlineChart from "./StockLightweightKlineChart.vue";
 import { CaretDown, CaretUp, PulseOutline,} from "@vicons/ionicons5";
 import {NAvatar, NButton, NFlex, NText, useMessage, useNotification} from "naive-ui";
-import {MdPreview} from "md-editor-v3";
+import { AsyncMdPreview, AsyncMdEditor } from '../utils/mdEditorAsync'
 import {useRoute} from 'vue-router'
+import {usePolling} from "../utils/usePolling";
 import RankTable from "./rankTable.vue";
 import IndustryMoneyRank from "./industryMoneyRank.vue";
 import StockResearchReportList from "./StockResearchReportList.vue";
@@ -64,7 +49,13 @@ const telegraphList = ref([])
 const sinaNewsList = ref([])
 const foreignNewsList = ref([])
 const gelonghuiList = ref([])
-const newsInterval = ref(null)
+// 轮询统一走 usePolling：窗口隐藏自动暂停、组件卸载自动清理
+const newsInterval = usePolling(() => {
+  ReFlesh("财联社电报")
+  ReFlesh("新浪财经")
+  ReFlesh("外媒")
+  ReFlesh("格隆汇")
+}, 1000 * 10)
 const common = ref([])
 const america = ref([])
 const europe = ref([])
@@ -156,9 +147,26 @@ const promptTemplates = ref([])
 const industryRanks = ref([])
 const sort = ref("0")
 const nowTab = ref("市场快讯")
-const indexInterval = ref(null)
-const indexIndustryRank = ref(null)
-const tradingCheckInterval = ref(null)
+const indexInterval = usePolling(() => {
+  getIndex()
+}, 3000)
+const indexIndustryRank = usePolling(() => {
+  industryRank()
+}, 1000 * 10)
+const tradingCheckInterval = usePolling(async () => {
+  const [cn, hk, us] = await Promise.all([
+    IsTradingTime().catch(() => false),
+    IsHKTradingTime().catch(() => false),
+    IsUSTradingTime().catch(() => false)
+  ])
+  const anyTrading = cn || hk || us
+  if (anyTrading && !tradingTimersRunning.value) {
+    startTradingTimers()
+  } else if (!anyTrading && tradingTimersRunning.value) {
+    stopTradingTimers()
+  }
+}, 60000)
+const tradingTimersRunning = ref(false)
 const mdPreviewRef = ref(null)
 const aiResultScrollRef = ref(null)
 const stockCode= ref('')
@@ -213,26 +221,9 @@ onBeforeMount(() => {
   startTradingTimers();
 
   // 新闻快讯刷新：全天候独立运行，不受交易时段限制（快讯24小时发布）
-  newsInterval.value = setInterval(() => {
-    ReFlesh("财联社电报")
-    ReFlesh("新浪财经")
-    ReFlesh("外媒")
-    ReFlesh("格隆汇")
-  }, 1000 * 10)
+  newsInterval.start()
 
-  tradingCheckInterval.value = setInterval(async () => {
-    const [cn, hk, us] = await Promise.all([
-      IsTradingTime().catch(() => false),
-      IsHKTradingTime().catch(() => false),
-      IsUSTradingTime().catch(() => false)
-    ])
-    const anyTrading = cn || hk || us
-    if (anyTrading && !indexInterval.value) {
-      startTradingTimers()
-    } else if (!anyTrading && indexInterval.value) {
-      stopTradingTimers()
-    }
-  }, 60000)
+  tradingCheckInterval.start()
 })
 
 
@@ -243,34 +234,18 @@ onBeforeUnmount(() => {
   EventsOff("summaryStockNews")
   resetSummaryBuffer()
   stopTradingTimers()
-  if (newsInterval.value) {
-    clearInterval(newsInterval.value)
-    newsInterval.value = null
-  }
-  if (tradingCheckInterval.value) {
-    clearInterval(tradingCheckInterval.value)
-  }
 })
 
 function startTradingTimers() {
-  stopTradingTimers()
-  indexInterval.value = setInterval(() => {
-    getIndex()
-  }, 3000)
-  indexIndustryRank.value = setInterval(() => {
-    industryRank()
-  }, 1000 * 10)
+  indexInterval.start()
+  indexIndustryRank.start()
+  tradingTimersRunning.value = true
 }
 
 function stopTradingTimers() {
-  if (indexInterval.value) {
-    clearInterval(indexInterval.value)
-    indexInterval.value = null
-  }
-  if (indexIndustryRank.value) {
-    clearInterval(indexIndustryRank.value)
-    indexIndustryRank.value = null
-  }
+  indexInterval.stop()
+  indexIndustryRank.stop()
+  tradingTimersRunning.value = false
 }
 
 onUnmounted(() => {
@@ -1054,7 +1029,7 @@ function ReFlesh(source) {
            :title="'AI市场资讯总结'">
     <n-spin size="small" :show="loading && !aiSummary">
       <div ref="aiResultScrollRef" style="height: 440px;max-height: 60vh;text-align: left;overflow-y: auto;">
-        <MdPreview ref="mdPreviewRef" :modelValue="aiSummary" :theme="theme"/>
+        <AsyncMdPreview ref="mdPreviewRef" :modelValue="aiSummary" :theme="theme"/>
       </div>
     </n-spin>
     <template #footer>

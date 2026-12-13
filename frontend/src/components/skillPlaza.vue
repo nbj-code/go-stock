@@ -1,13 +1,9 @@
 <script setup>
 import {computed, onBeforeMount, onMounted, ref, reactive} from 'vue'
-import {
-  GetConfig, GetSponsorInfo, GetMachineId, CheckDeviceBinding, QuitApp,
-  GetEffectiveSponsorVip, PromptPlazaRequest, ListFilesystemSkills,
-  PackSkillToBase64, ImportSkillFromBase64
-} from "../../wailsjs/go/main/App";
+import { GetConfig, GetSponsorInfo, GetMachineId, CheckDeviceBinding, QuitApp, GetEffectiveSponsorVip } from '../../wailsjs/go/main/SystemService'
+import { PromptPlazaRequest, ListFilesystemSkills, PackSkillToBase64, ImportSkillFromBase64 } from '../../wailsjs/go/main/AgentService';
 import {useMessage, useDialog} from "naive-ui";
-import {MdPreview} from 'md-editor-v3'
-import 'md-editor-v3/lib/preview.css'
+import { AsyncMdPreview, AsyncMdEditor } from '../utils/mdEditorAsync'
 import PlazaAuthModal from './plazaAuthModal.vue'
 import PlazaBindEmailModal from './plazaBindEmailModal.vue'
 
@@ -745,7 +741,7 @@ function timeAgo(timeStr) {
           <n-text v-if="detailModal.data.description" depth="3" style="font-size: 13px">{{ detailModal.data.description }}</n-text>
           <n-divider style="margin: 4px 0">SKILL.md</n-divider>
           <div style="max-height: 520px; overflow-y: auto; position: relative">
-            <MdPreview
+            <AsyncMdPreview
               :model-value="stripFrontmatter(detailModal.data.summary)"
               :theme="editorTheme"
               style="text-align: left"

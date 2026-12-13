@@ -1,12 +1,14 @@
 <script setup>
-import { onMounted, onUnmounted, ref } from 'vue'
-import { GetBloombergMarketNews, OpenURL } from '../../wailsjs/go/main/App'
+import { onMounted, ref } from 'vue'
+import { OpenURL } from '../../wailsjs/go/main/SystemService'
+import { GetBloombergMarketNews } from '../../wailsjs/go/main/MarketService'
+import { usePolling } from '../utils/usePolling'
 
 const items = ref([])
 const loading = ref(false)
 const error = ref('')
 const updatedAt = ref('')
-let timer
+const { start: startPolling } = usePolling(refresh, 5 * 60 * 1000)
 
 async function refresh() {
   if (loading.value) return
@@ -32,9 +34,8 @@ function formatTime(value) {
 
 onMounted(() => {
   refresh()
-  timer = setInterval(refresh, 5 * 60 * 1000)
+  startPolling()
 })
-onUnmounted(() => clearInterval(timer))
 </script>
 
 <template>

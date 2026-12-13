@@ -262,6 +262,17 @@ func main() {
 		},
 		Bind: []interface{}{
 			app,
+			// 按业务领域绑定：各域服务生成独立命名空间（wailsjs/go/main/<Service>），
+			// 前端可逐域迁移 import；保留 app 绑定使旧路径 window.go.main.App.* 继续可用。
+			app.SystemService,
+			app.StockService,
+			app.MarketService,
+			app.AgentService,
+			app.TradeService,
+			app.StrategyService,
+			app.NotifyService,
+			app.MonitorService,
+			app.LocalAPIService,
 		},
 		// Windows platform specific options
 		Windows: &windows.Options{
@@ -368,6 +379,8 @@ func AutoMigrate() {
 	db.Dao.AutoMigrate(&models.DailyOperationPlan{})
 	db.Dao.AutoMigrate(&models.DailyReview{})
 	db.Dao.AutoMigrate(&models.MorningStrategy{})
+	db.Dao.AutoMigrate(&models.NewsAIInterpretation{})
+	db.Dao.AutoMigrate(&models.NewsAIFollowUp{})
 	// PromptBacktestTask / PromptBacktestPick 已由 db.Init() 内的 db.AutoMigrate() 同步迁移，
 	// 此处不再重复注册。
 	db.Dao.AutoMigrate(&models.SignalRecord{})

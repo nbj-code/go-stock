@@ -76,8 +76,8 @@
           </n-space>
         </div>
         <div class="editor-body" style="text-align:left;">
-          <MdEditor v-if="editMode === 'edit'" v-model="profile" :theme="theme" class="profile-md-editor" />
-          <MdPreview
+          <AsyncMdEditor v-if="editMode === 'edit'" v-model="profile" :theme="theme" class="profile-md-editor" />
+          <AsyncMdPreview
             v-else
             :model-value="profile"
             :theme="theme"
@@ -120,13 +120,9 @@
 <script setup>
 import {ref, h, onMounted, computed} from 'vue'
 import {useMessage} from 'naive-ui'
-import {MdPreview, MdEditor} from 'md-editor-v3'
-import 'md-editor-v3/lib/style.css'
-import {
-  GetConfig, GetUserProfile, SaveUserProfile, RelearnUserProfile, ClearUserProfile,
-  GetAgentFeedbackStats, ListAgentFeedback, GetUserProfileEnabled, SetUserProfileEnabled,
-  GetUserProfileUpdatedAt, GetProfileLearnAiConfigId, SetProfileLearnAiConfigId,
-} from "../../wailsjs/go/main/App"
+import { AsyncMdPreview, AsyncMdEditor } from '../utils/mdEditorAsync'
+import { GetConfig } from '../../wailsjs/go/main/SystemService'
+import { GetUserProfile, SaveUserProfile, RelearnUserProfile, ClearUserProfile, GetAgentFeedbackStats, ListAgentFeedback, GetUserProfileEnabled, SetUserProfileEnabled, GetUserProfileUpdatedAt, GetProfileLearnAiConfigId, SetProfileLearnAiConfigId } from '../../wailsjs/go/main/AgentService'
 
 const message = useMessage()
 

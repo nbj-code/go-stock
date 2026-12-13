@@ -1,8 +1,9 @@
 <script setup>
-import { MdPreview } from 'md-editor-v3';
-import 'md-editor-v3/lib/preview.css';
+import { AsyncMdPreview, AsyncMdEditor } from '../utils/mdEditorAsync'
 import {h, computed, nextTick, onBeforeUnmount, onMounted, ref} from 'vue';
-import {CheckUpdate, GetConfig, GetVersionInfo,GetEffectiveSponsorVip,GetUserManual,OpenURL,RestartAsAdmin,PromptPlazaRequest} from "../../wailsjs/go/main/App";
+import { CheckUpdate, GetConfig, GetVersionInfo, GetEffectiveSponsorVip, GetUserManual, OpenURL } from '../../wailsjs/go/main/SystemService'
+import { PromptPlazaRequest } from '../../wailsjs/go/main/AgentService'
+import { RestartAsAdmin } from '../../wailsjs/go/main/SystemService';
 import {EventsOff, EventsOn,Environment} from "../../wailsjs/runtime";
 import {NAvatar, NButton, NTree, useNotification,NText} from "naive-ui";
 import {renderMarkdown} from '../markdown';
@@ -664,7 +665,7 @@ EventsOn("updateNeedAdmin", (msg) => {
               />
             </div>
             <div ref="manualScrollRef" style="flex: 1; overflow-y: auto; padding: 0 16px;">
-              <MdPreview style="text-align: left;" :id="manualId" v-model="manualContent" :theme="theme" :preview-theme="'github'" :md-heading-id="slugifyHeading" @onHtmlChanged="extractCatalog" />
+              <AsyncMdPreview style="text-align: left;" :id="manualId" v-model="manualContent" :theme="theme" :preview-theme="'github'" :md-heading-id="slugifyHeading" @onHtmlChanged="extractCatalog" />
             </div>
           </div>
         </n-modal>

@@ -1,7 +1,10 @@
 <script setup>
 import {onBeforeUnmount, onMounted, ref} from 'vue'
 import * as echarts from 'echarts'
-import {GetFuturesPositionTrend, GetFuturesTermStructure, GetStockKLine} from '../../wailsjs/go/main/App'
+import { GetStockKLine } from '../../wailsjs/go/main/StockService'
+import { GetFuturesPositionTrend } from '../../wailsjs/go/main/MarketService'
+// GetFuturesTermStructure 为本地定制方法，Wails 绑定仅在 App 中
+import { GetFuturesTermStructure } from '../../wailsjs/go/main/App'
 
 const props = defineProps({
   variety: {

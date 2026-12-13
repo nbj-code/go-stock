@@ -5,7 +5,9 @@
 // 会话状态与历史持久化见 ./useAgentSessions.js；UI 提示（toast/分享浮层）留在宿主组件。
 import { nextTick } from 'vue'
 import { useMessage } from 'naive-ui'
-import { ChatWithAgent, AbortChatWithAgentBySession, SaveAIResponseResult, SendDesktopNotification } from '../../../wailsjs/go/main/App'
+import { SaveAIResponseResult } from '../../../wailsjs/go/main/AgentService'
+import { ChatWithAgent, AbortChatWithAgentBySession } from '../../../wailsjs/go/main/AgentService'
+import { SendDesktopNotification } from '../../../wailsjs/go/main/NotifyService'
 import { formatMarkdown } from './format'
 import { parseTodosSnapshot, extractPlanChecklist, parseStepText } from './streamParse'
 
@@ -461,6 +463,7 @@ export function useAgentStream({ sessions, scrollToBottom, config }) {
     editUserMessage,
     startFormatTimer,
     stopFormatTimer,
-    stopRunningToolCards
+    stopRunningToolCards,
+    modelLabelForConfig
   }
 }

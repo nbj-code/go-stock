@@ -1,22 +1,14 @@
 <script setup>
 import {computed, h, onBeforeMount, onMounted, ref, reactive, nextTick} from 'vue'
-import {
-  GetPromptTemplateList,
-  GetConfig,
-  AddPromptTemplate,
-  DeletePromptTemplate,
-  UpdatePromptTemplate,
-  GetPromptTemplateBacktestDetail,
-  RunRecommendBacktest,
-  BackfillTemplateAttribution,
-  PromptPlazaRequest
-} from "../../wailsjs/go/main/App";
+import { GetConfig } from '../../wailsjs/go/main/SystemService'
+import { PromptPlazaRequest } from '../../wailsjs/go/main/AgentService'
+import { GetPromptTemplateBacktestDetail, RunRecommendBacktest, BackfillTemplateAttribution } from '../../wailsjs/go/main/StrategyService'
+import { GetPromptTemplateList, AddPromptTemplate, DeletePromptTemplate, UpdatePromptTemplate } from '../../wailsjs/go/main/AgentService';
 import { EventsEmit } from "../../wailsjs/runtime";
 import { getEffectiveVip } from '../utils/vipStatus'
 import {NButton, NInput, NTag, NText, NSwitch, useMessage, useNotification,useDialog, NModal, NCard, NForm, NFormItem, NSpace, NPopover, NTable, NTooltip, NStatistic, NGrid, NGridItem, NDivider, NGradientText, NAlert, NSelect} from "naive-ui";
 import * as echarts from 'echarts';
-import { MdEditor, MdPreview } from 'md-editor-v3'
-import 'md-editor-v3/lib/style.css'
+import { AsyncMdPreview, AsyncMdEditor } from '../utils/mdEditorAsync'
 
 const notify = useNotification()
 const message = useMessage()
@@ -103,7 +95,7 @@ const columnsRef = ref([
         trigger: () => h('span', {
           style: 'display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;'
         }, row.content),
-        default: () => h(MdPreview, {
+        default: () => h(AsyncMdPreview, {
           style:'text-align: left;',
           modelValue: row.content,
           theme: editorTheme.value
@@ -588,7 +580,7 @@ function renderBacktestChart(stat) {
           <n-select v-model:value="modalDataRef.formData.type" :options="promptTypeOptions" placeholder="请选择提示词类型"/>
         </n-form-item>
         <n-form-item label="模板内容" required>
-          <MdEditor
+          <AsyncMdEditor
             v-model="modalDataRef.formData.content"
             style="height: 400px"
             :theme="editorTheme"
