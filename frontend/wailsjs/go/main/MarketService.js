@@ -174,6 +174,10 @@ export function GetFuturesPositionTrend(arg1, arg2, arg3) {
   return window['go']['main']['MarketService']['GetFuturesPositionTrend'](arg1, arg2, arg3);
 }
 
+export function GetFuturesTermStructure(arg1) {
+  return window['go']['main']['MarketService']['GetFuturesTermStructure'](arg1);
+}
+
 export function GetGlobalIndexTrend(arg1) {
   return window['go']['main']['MarketService']['GetGlobalIndexTrend'](arg1);
 }
