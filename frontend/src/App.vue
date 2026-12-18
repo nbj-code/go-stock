@@ -38,13 +38,14 @@ import FloatingAiAssistant from "./components/FloatingAiAssistant.vue";
 import DanmuChatDrawer from "./components/DanmuChatDrawer.vue";
 import FloatingAgentAssistant from "./components/FloatingAgentAssistant.vue";
 import SignalMonitorPanel from "./components/SignalMonitorPanel.vue";
+import ChristmasEffect from "./components/ChristmasEffect.vue";
 import {Dragon, Fire, FirefoxBrowser, Gripfire, Robot} from "@vicons/fa";
 import {Prompt, ReportAnalytics, ReportMoney, ReportSearch, TrendingUp} from "@vicons/tabler";
 import {LocalFireDepartmentRound} from "@vicons/material";
 import {AppsList20Regular, BoxSearch20Regular,SlideHide24Filled, CommentNote20Filled} from "@vicons/fluent";
 import {FireFilled, MoneyCollectOutlined, NotificationFilled, StockOutlined} from "@vicons/antd";
 import {renderMarkdown} from './markdown';
-import { getEffectiveVip } from './utils/vipStatus'
+import { getEffectiveVip, syncSponsorOnStartup } from './utils/vipStatus'
 import { usePolling } from './utils/usePolling'
 
 
@@ -1551,6 +1552,8 @@ onBeforeMount(() => {
 })
 
 onMounted(() => {
+  // 启动时异步同步一次赞助码到广场服务端（静默执行，不阻塞界面）
+  syncSponsorOnStartup()
   updateMarketStatus()
   marketStatusTimer.start()
   GetConfig().then((res) => {
@@ -1757,6 +1760,7 @@ onMounted(() => {
 </script>
 <template>
   <n-config-provider ref="containerRef" class="app-config-provider" :theme="enableDarkTheme" :locale="zhCN" :date-locale="dateZhCN">
+    <ChristmasEffect />
     <n-message-provider>
       <n-notification-provider>
         <n-modal-provider>
@@ -1820,6 +1824,12 @@ onMounted(() => {
   </n-config-provider>
 </template>
 <style>
+/* 圣诞期间给顶部导航卡片加一圈淡淡红绿光晕（由 ChristmasEffect 在 body 上打 go-stock-xmas 标记）
+   只作用于装饰，不改变布局，也不影响看盘数据可读性 */
+body.go-stock-xmas .app-navigation .n-card {
+  box-shadow: inset 0 0 0 1px rgba(196, 38, 48, 0.28), 0 0 14px rgba(52, 140, 84, 0.14);
+}
+
 /* 通知卡片默认固定宽度（新闻/复盘/提醒等）；
    异动类通知（内容带 data-widen 标记，如通达信异动每条一行）保持按最长一行自适应 */
 .n-notification-container .n-notification {
@@ -1968,6 +1978,15 @@ onMounted(() => {
 .n-base-select-menu .n-vm-list {
   scrollbar-width: thin;
   scrollbar-color: rgba(128, 128, 128, 0.45) transparent;
+}
+/* 弹出层默认 z-index 很低（约 2000）：从高 z-index 弹窗/抽屉（如 AI 助手 K线弹窗 10010、
+   AI 分析抽屉 10030）里打开 NSelect/NDropdown/NTooltip 时会沉到下层，统一抬到最高层。
+   这些都是瞬态菜单，永远置顶不会遮挡持久 UI；应用内最高层级弹窗为 10030 */
+.n-dropdown-menu,
+.n-base-select-menu,
+.n-popover,
+.n-tooltip {
+  z-index: 10060 !important;
 }
 .n-dropdown-menu::-webkit-scrollbar,
 .n-dropdown-menu .n-vm-list::-webkit-scrollbar,

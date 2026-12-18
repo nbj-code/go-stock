@@ -9,8 +9,6 @@ on:
       - '*-pre'
 
 env:
-  # Necessary for most environments as build failure can occur due to OOM issues
-  NODE_OPTIONS: "--max-old-space-size=4096"
   OFFICIAL_STATEMENT: ${{ vars.OFFICIAL_STATEMENT }}
   # 赞助码解密密钥：只存放在仓库 Secret（或 Variable）里，不落代码仓库。
   # 缺失时构建产物会回退到占位密钥，导致赞助码校验失败（macOS/Linux 走 CI，最容易踩到）。
@@ -180,6 +178,7 @@ jobs:
 
       - name: Update release
         uses: actions/github-script@v7
+        id: update_release
         with:
           script: |
             const { owner, repo } = context.repo;
@@ -188,8 +187,13 @@ jobs:
             const channelLabel = '${{ steps.channel.outputs.channel_label }}';
             const prerelease = '${{ steps.channel.outputs.prerelease }}' === 'true';
 
-            const { data: releases } = await github.rest.repos.listReleases({ owner, repo });
-            const release = releases.find(r => r.tag_name === tag);
+            // per_page 拉满：默认仅 30 条，release 数量超限后目标会找不到
+            const { data: releases } = await github.rest.repos.listReleases({ owner, repo, per_page: 100 });
+            // 只认已发布的 release：重跑/重推同一 tag 时仓库会残留同 tag 的 draft release（匿名不可见、
+            // 且 listReleases 排序中 draft 优先），命中 draft 会使 make_latest 校验失败
+            // （"Latest release cannot be draft or prerelease."），getReleaseByTag 同样查不到 draft
+            const publishedReleases = releases.filter(r => !r.draft);
+            const release = publishedReleases.find(r => r.tag_name === tag);
 
             if (!release) {
               core.warning(`Release not found for tag ${tag}`);
@@ -225,8 +229,9 @@ jobs:
 
             if (bodyWasEmpty) {
               try {
-                const idx = releases.findIndex(r => r.tag_name === tag);
-                const prevTag = idx >= 0 && releases[idx + 1] ? releases[idx + 1].tag_name : null;
+                // prevTag 只从已发布列表里取，避免 stale draft 抢占 idx 导致取错上一个版本
+                const idx = publishedReleases.findIndex(r => r.tag_name === tag);
+                const prevTag = idx >= 0 && publishedReleases[idx + 1] ? publishedReleases[idx + 1].tag_name : null;
                 const lines = [];
                 if (prevTag) {
                   const { data: cmp } = await github.rest.repos.compareCommits({ owner, repo, base: prevTag, head: tag });
@@ -250,3 +255,32 @@ jobs:
             updateParams.body = body;
             await github.rest.repos.updateRelease(updateParams);
             core.info(`Updated release ${tag}: prerelease=${prerelease}, channel=${channel}, body=${body ? 'generated/preserved' : 'empty'}`);
+            // 输出 Release 正文与链接，供后续公告步骤复用（公告内容与 Release 页保持一致）
+            core.setOutput('release_body', body);
+            core.setOutput('release_url', release.html_url);
+
+      # 发布完成后自动向客户端「项目公告和通知」频道推送公告：
+      # 仅稳定版（*-release）发通知，dev/pre 版不在公告频道打扰用户；失败不阻断已完成的 Release
+      - name: Publish release announcement
+        if: steps.channel.outputs.channel == 'release'
+        continue-on-error: true
+        shell: bash
+        env:
+          DANMU_ADMIN_KEY: ${{ secrets.DANMU_ADMIN_KEY }}
+          TAG: ${{ github.ref_name }}
+          RELEASE_BODY: ${{ steps.update_release.outputs.release_body }}
+          RELEASE_URL: ${{ steps.update_release.outputs.release_url }}
+        run: |
+          # secrets 未配置时显式告警并跳过（避免拿空密钥发出必然 403 的请求）
+          if [ -z "$DANMU_ADMIN_KEY" ]; then
+            echo "::warning::Secret DANMU_ADMIN_KEY 未配置或为空，公告发布已跳过"
+            exit 0
+          fi
+          CONTENT=$(printf '# %s 发布\n\n%s\n\n[前往下载](%s)' "$TAG" "$RELEASE_BODY" "$RELEASE_URL")
+          payload=$(jq -n --arg content "$CONTENT" '{content: $content}')
+          echo "公告内容预览:"
+          echo "$CONTENT"
+          curl -sS --max-time 15 -X POST http://45.136.15.224:1918/danmu/announce \
+            -H "X-Admin-Key: $DANMU_ADMIN_KEY" \
+            -H "Content-Type: application/json" \
+            -d "$payload"

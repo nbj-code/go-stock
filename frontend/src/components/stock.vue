@@ -40,7 +40,7 @@ import { AsyncMdPreview, AsyncMdEditor } from '../utils/mdEditorAsync'
 
 import { AsyncExportPDF as ExportPDF } from '../utils/mdEditorAsync';
 
-import {keys, padStart} from "lodash";
+import {keys, padStart} from "lodash-es";
 import {useRoute, useRouter} from 'vue-router'
 import MoneyTrend from "./moneyTrend.vue";
 import StockSparkLine from "./stockSparkLine.vue";
@@ -169,11 +169,36 @@ const data = reactive({
   resultText: "Please enter your name below 👇",
   fullscreen: false,
   airesult: "",
+  // AI 思考过程（reasoning_content 增量），与正式输出 airesult 分离展示，不参与导出/入库
+  aithinking: "",
+  // 流式会话标志：从发起新ChatStream到收到DONE之间为true。
+  // newChatStream 事件守卫用它判断"是否本页发起的分析"，不能用 loading——
+  // loading 在收到首个增量时就会被置false（关闭加载动画），守卫会把后续所有增量连同DONE一起丢弃
+  aiStreaming: false,
   openAiEnable: false,
   loading: true,
   analysisStatus: "",
   darkTheme: false,
   changePercent: 0
+})
+// ===== AI 思考过程（参考K线AI分析布局）：默认折叠，展开后小区域自动滚动，实时预览最新一行 =====
+// 注意：必须在 data 声明之后——watch 注册时会立即求值 getter，放在 data 之前会触发 TDZ ReferenceError
+const aiThinkingExpanded = ref(false)
+const aiThinkingScrollRef = ref(null)
+const aiThinkingPreview = computed(() => {
+  const s = (data.aithinking || '').trimEnd()
+  if (!s) return ''
+  const idx = s.lastIndexOf('\n')
+  const line = (idx >= 0 ? s.slice(idx + 1) : s).trim()
+  return line.length > 80 ? line.slice(0, 80) + '…' : line
+})
+watch(() => data.aithinking, () => {
+  // 用 aiStreaming 判断会话中；loading 在首个增量时就已置false，用它会让滚动失效
+  if (!modalShow4.value || !aiThinkingExpanded.value || !data.aiStreaming) return
+  nextTick(() => {
+    const el = aiThinkingScrollRef.value
+    if (el) el.scrollTop = el.scrollHeight
+  })
 })
 // —— 以下子模块从 stock.vue 拆分至 components/stock/ 目录（composables）——
 // gotdx 分时明细/成交明细弹窗
@@ -189,7 +214,7 @@ const {
 
 // 分时图（echarts）
 const {
-  feishiInterval, clearFeishi, showFenshi, handleFeishi,
+  clearFeishi, showFenshi, handleFeishi,
 } = useFeishiChart({ data, kLineChartRef2, modalShow2, message })
 
 // 日K线图（echarts）
@@ -202,12 +227,15 @@ const {
 
 const aiAnalysisTimeout = ref(null)
 
+// 全市场股票列表模块级缓存（list + 搜索 options）：跨路由切换复用，仅首次进入拉取
+let stockListCache = null
+
 
 const currentGroupId = ref(0)
 
 watch(stocks, (codes) => {
   stockCodeSet.value = new Set(codes)
-}, { deep: true, flush: 'sync' })
+}, { deep: true })
 
 const theme = computed(() => {
   return data.darkTheme ? 'dark' : 'light'
@@ -239,18 +267,24 @@ const sortedResults = computed(() => {
   return sortedObject
 });
 
-const groupResults = computed(() => {
-  if (currentGroupId.value === 0) {
-    return sortedResults.value
+// 按分组 ID 预分桶的行情结果：每个分组页签只渲染自己分组的卡片。
+// 旧实现 groupResults 按 currentGroupId 过滤却被所有已挂载页签的 v-for 复用，
+// 导致切换页签时其他页签的卡片跟着整个重渲染，行情推送也被放大到每个页签。
+const groupedResults = computed(() => {
+  const map = new Map()
+  for (const g of groupList.value) {
+    if (g && g.ID) map.set(g.ID, {})
   }
-  const group = {}
   for (const key in sortedResults.value) {
     const item = sortedResults.value[key]
-    if (item && stockCodeSet.value.has(item['股票代码'])) {
-      group[key] = item
+    const gids = codeToGroupIds.value.get(item['股票代码'])
+    if (!gids) continue
+    for (const gid of gids) {
+      const bucket = map.get(gid)
+      if (bucket) bucket[key] = item
     }
   }
-  return group
+  return map
 })
 
 // 当前分组内还没有行情数据的股票（用于页签切换时的占位骨架卡片）
@@ -589,15 +623,22 @@ onBeforeMount(() => {
     conceptList.value = result
   }).catch(err => { console.error("GetConceptList error:", err) })
   refreshCodeToConcepts()
-  GetStockList("").then(result => {
-    stockList.value = result
-    options.value = result.map(item => {
-      return {
-        label: item.name + " - " + item.ts_code,
-        value: item.ts_code
-      }
-    })
-  }).catch(err => { console.error("GetStockList error:", err) })
+  // 全市场股票列表走模块级缓存：代码全集基本不变，路由每次进入不重复拉取
+  if (stockListCache) {
+    stockList.value = stockListCache.list
+    options.value = stockListCache.options
+  } else {
+    GetStockList("").then(result => {
+      stockList.value = result
+      options.value = result.map(item => {
+        return {
+          label: item.name + " - " + item.ts_code,
+          value: item.ts_code
+        }
+      })
+      stockListCache = {list: result, options: options.value}
+    }).catch(err => { console.error("GetStockList error:", err) })
+  }
   GetConfig().then(result => {
     if (result.openAiEnable) {
       data.openAiEnable = true
@@ -652,7 +693,11 @@ onBeforeMount(() => {
   })
 
   EventsOn("newChatStream", async (msg) => {
+    // 仅处理本页面发起的AI分析（流式会话中）；页面浏览历史结果等状态下收到的事件一律忽略
+    if (!data.aiStreaming) return
     if (msg === "DONE") {
+      // 流式会话结束
+      data.aiStreaming = false
       // 清除超时定时器
       if (aiAnalysisTimeout.value) {
         clearTimeout(aiAnalysisTimeout.value)
@@ -687,7 +732,8 @@ onBeforeMount(() => {
         data.airesult = data.airesult + msg.content
       }
       if (msg.reasoning_content) {
-        data.airesult = data.airesult + msg.reasoning_content
+        // 思考过程与正式输出分离：只进思考区，不进结果与导出/入库内容
+        data.aithinking = data.aithinking + msg.reasoning_content
       }
       if (msg.extraContent) {
         data.airesult = data.airesult + msg.extraContent
@@ -832,7 +878,7 @@ onBeforeUnmount(() => {
   //clearInterval(ticker.value)
   message.destroyAll()
   notify.destroyAll()
-  clearInterval(feishiInterval.value)
+  // 分时图轮询由 usePolling 在组件卸载时自动清理
   // 清理 AI 分析超时定时器
   if (aiAnalysisTimeout.value) {
     clearTimeout(aiAnalysisTimeout.value)
@@ -1137,7 +1183,19 @@ function queueStockUpdate(item) {
 }
 
 let followLoadSeq = 0
+// 页签切换防抖缓存：记录最近加载的分组与时间（5 秒 TTL），见 loadFollowStocks
+const lastLoadedGroupId = ref(null)
+let lastLoadedAt = 0
+// 「全部」页签全量行情快照（模块级，跨路由切换复用）：进入页面时先渲染快照再等实时数据
+let allStockInfosCache = null
+let allStockInfosCacheAt = 0
 async function loadFollowStocks(groupId, showLoading = false) {
+  // 同一分组短时间重复切换（如页签来回点）直接复用上次结果：
+  // 分组成员不变时重拉 GetFollowList/GetFollowStockInfos 纯属浪费，行情差额由 stock_price 事件持续补齐
+  if (groupId === lastLoadedGroupId.value && followList.value.length && Date.now() - lastLoadedAt < 5000) {
+    if (showLoading) message.destroyAll()
+    return
+  }
   const seq = ++followLoadSeq
   if (showLoading) message.loading('Loading...')
   try {
@@ -1146,12 +1204,25 @@ async function loadFollowStocks(groupId, showLoading = false) {
     if (seq !== followLoadSeq || groupId !== currentGroupId.value) return
     followList.value = Array.isArray(list) ? list : []
     setFollowStocks(followList.value)
+    // 「全部」页签：先用上次批量行情快照立即填充表格（秒开），随后的实时批量拉取会覆盖为最新数据
+    // （仅在快照足够新鲜时使用，避免展示过期价格）
+    if (groupId === 0 && allStockInfosCache && Date.now() - allStockInfosCacheAt < 60000) {
+      updateDataBatch(allStockInfosCache)
+    }
+    // 分组成员已就绪即可记录缓存命中；行情随后异步填充
+    lastLoadedGroupId.value = groupId
+    lastLoadedAt = Date.now()
     loadHolderData()
     if (showLoading) message.destroyAll()
     if (!stocks.value.length) showPopover.value = true
     const infos = await GetFollowStockInfos(groupId)
     if (seq !== followLoadSeq || groupId !== currentGroupId.value) return
     updateDataBatch(Array.isArray(infos) ? infos : [])
+    // 「全部」页签的全量行情批量的模块级快照：下次进入页面时秒开表格
+    if (groupId === 0) {
+      allStockInfosCache = Array.isArray(infos) ? infos : []
+      allStockInfosCacheAt = Date.now()
+    }
   } catch (error) {
     console.error('加载自选行情失败:', error)
     message.error('加载自选行情失败: ' + (error?.message || String(error)))
@@ -1690,7 +1761,7 @@ watch(modalShow6, (newVal) => {
     </n-tab-pane>
     <n-tab-pane closable v-for="group in groupList" :group-id="group.ID" :name="String(group.ID)" :tab="group.name" display-directive="show:lazy">
       <n-grid :x-gap="8" :cols="3" :y-gap="8">
-        <n-gi :id="result['股票代码']+'_gi'" v-for="result in groupResults" :key="result.key" style="margin-left: 2px;">
+        <n-gi :id="result['股票代码']+'_gi'" v-for="result in (groupedResults.get(group.ID) || {})" :key="result.key" style="margin-left: 2px;">
           <n-card :data-sort="result.sort" :id="result['股票代码']" :data-code="result['股票代码']" :bordered="true"
                   :title="result['股票名称']" :closable="false"
                   @close="removeMonitor(result['股票代码'],result['股票名称'],result.key)">
@@ -2063,6 +2134,18 @@ watch(modalShow6, (newVal) => {
 
   <n-modal transform-origin="center" v-model:show="modalShow4" preset="card" style="width: 800px;max-width: calc(100vw - 32px);"
            :title="'['+data.name+']AI分析'">
+    <!-- 思考过程：与正式输出分离；默认折叠显示最新一行，展开后小区域自动滚动；不参与导出/分享/入库 -->
+    <div v-if="data.aithinking" class="ai-think" :class="{ 'ai-think--dark': data.darkTheme }">
+      <div class="ai-think__head" @click="aiThinkingExpanded = !aiThinkingExpanded">
+        <n-flex :size="6" align="center" :wrap="false" style="flex: 1; min-width: 0">
+          <n-spin v-if="data.loading" :size="11" />
+          <span style="white-space: nowrap">💭 思考过程{{ data.loading ? '（输出中）' : '' }}</span>
+          <span v-if="aiThinkingPreview" class="ai-think__preview">{{ aiThinkingPreview }}</span>
+        </n-flex>
+        <span class="ai-think__toggle">{{ aiThinkingExpanded ? '收起 ▲' : '展开 ▼' }}</span>
+      </div>
+      <div v-show="aiThinkingExpanded" ref="aiThinkingScrollRef" class="ai-think__body">{{ data.aithinking }}</div>
+    </div>
     <n-spin size="small" :show="data.loading && !data.airesult">
       <AsyncMdEditor v-if="enableEditor" :toolbars="toolbars" ref="mdEditorRef" style="height: 440px;max-height: 60vh;text-align: left"
                 :modelValue="data.airesult" :theme="theme">
@@ -2381,5 +2464,60 @@ watch(modalShow6, (newVal) => {
 
 .tab-dragging {
   opacity: 0.5;
+}
+
+/* AI 思考过程折叠区（与K线AI分析同款）：默认一条实时预览，展开后小区域滚动；不参与导出/分享 */
+.ai-think {
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+.ai-think--dark {
+  border-color: #27272a;
+  background: #141414;
+}
+.ai-think__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+  background: rgba(148, 163, 184, 0.08);
+  color: #64748b;
+}
+.ai-think--dark .ai-think__head {
+  color: #94a3b8;
+}
+.ai-think__toggle {
+  font-size: 11px;
+  opacity: 0.8;
+  white-space: nowrap;
+  margin-left: 8px;
+}
+.ai-think__preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  opacity: 0.85;
+}
+.ai-think__body {
+  max-height: 150px;
+  overflow-y: auto;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #64748b;
+  white-space: pre-wrap;
+  word-break: break-word;
+  text-align: left;
+}
+.ai-think--dark .ai-think__body {
+  color: #94a3b8;
 }
 </style>

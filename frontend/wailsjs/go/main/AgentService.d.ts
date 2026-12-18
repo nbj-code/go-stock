@@ -9,6 +9,8 @@ export function AbortChatWithAgent():Promise<void>;
 
 export function AbortChatWithAgentBySession(arg1:string):Promise<void>;
 
+export function AbortKlineAI(arg1:number):Promise<void>;
+
 export function AbortNewsAI():Promise<void>;
 
 export function AddKBDocument(arg1:string,arg2:string,arg3:string):Promise<Array<string>>;
@@ -20,6 +22,8 @@ export function AddPromptTemplate(arg1:models.PromptTemplate):Promise<string>;
 export function AnalyzeSentiment(arg1:string):Promise<models.SentimentResult>;
 
 export function AnalyzeSentimentWithFreqWeight(arg1:string):Promise<Record<string, any>>;
+
+export function AskAIAnalysisStream(arg1:string,arg2:string,arg3:string,arg4:string,arg5:number,arg6:string):Promise<number>;
 
 export function BatchDeleteAIResponseResult(arg1:Array<number>):Promise<string>;
 
@@ -76,6 +80,8 @@ export function ExportSessionMarkdown(arg1:string,arg2:string):Promise<string>;
 export function FetchAiModelInfo(arg1:string,arg2:string,arg3:string,arg4:string):Promise<main.AiModelInfo>;
 
 export function FetchAiModels(arg1:string,arg2:string,arg3:string):Promise<Array<string>>;
+
+export function FetchDogeStickers(arg1:number):Promise<Array<Record<string, string>>>;
 
 export function GetAIResponseResult(arg1:string):Promise<models.AIResponseResult>;
 
@@ -161,6 +167,8 @@ export function NewChatStream(arg1:string,arg2:string,arg3:string,arg4:number,ar
 
 export function PackSkillToBase64(arg1:string):Promise<Record<string, any>>;
 
+export function PickImageFileAsDataUrl():Promise<string>;
+
 export function PickKBFilePath():Promise<string>;
 
 export function PickKBFilePaths():Promise<Array<string>>;
@@ -180,6 +188,8 @@ export function SaveAiAssistantSession(arg1:string,arg2:Array<models.AiAssistant
 export function SaveUserProfile(arg1:string):Promise<void>;
 
 export function SearchAllKnowledge(arg1:string,arg2:number):Promise<Array<agent.UnifiedKnowledgeHit>>;
+
+export function SearchDogeStickers(arg1:string,arg2:number):Promise<Array<Record<string, string>>>;
 
 export function SearchKnowledgeBase(arg1:string,arg2:string,arg3:number):Promise<Array<agent.KnowledgeBaseSearchResult>>;
 

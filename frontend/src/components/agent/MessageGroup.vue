@@ -27,6 +27,7 @@
               :editor-id="'agent-msg-' + group.userIndex"
               :sanitize="sanitizeMd"
               class="msg-markdown"
+              @onHtmlChanged="emit('md-html-changed', groupRootRef)"
             />
             <div v-if="group.userMsg.role === 'user' && group.userMsg.images && group.userMsg.images.length" class="msg-image-grid">
               <NImage
@@ -117,8 +118,9 @@
                   <template v-else-if="group.assistantMsg.thinkingDuration">💭 已深度思考 · 用时 {{ formatThinkingDuration(group.assistantMsg.thinkingDuration) }}</template>
                   <template v-else>💭 思考过程</template>
                 </span>
+                <span v-if="reasoningPreview" class="msg-reasoning-preview">{{ reasoningPreview }}</span>
               </div>
-              <div v-show="reasoningMap['r-' + group.assistantIndex]" class="msg-reasoning-content">
+              <div v-show="reasoningMap['r-' + group.assistantIndex]" ref="reasoningBodyRef" class="msg-reasoning-content">
                 <AsyncMdPreview
                   :theme="theme"
                   :style="{ textAlign: 'left' }"
@@ -126,6 +128,7 @@
                   :editor-id="'agent-reasoning-' + group.assistantIndex"
                   :sanitize="sanitizeMd"
                   class="msg-markdown"
+                  @onHtmlChanged="emit('md-html-changed', groupRootRef)"
                 />
               </div>
             </div>
@@ -220,12 +223,15 @@
                 </template>
                 导出MD
               </NButton>
-              <NButton quaternary size="tiny" class="msg-share-btn" :loading="shareLoading" @click="emit('share')">
-                <template #icon>
-                  <NIcon :component="ShareSocialOutline" />
-                </template>
-                分享
-              </NButton>
+              <!-- 分享目标下拉：社区网站（提示词广场）或弹幕聊天室，选择结果经 share 事件上抛宿主 -->
+              <NDropdown trigger="click" :options="shareTargetOptions" :z-index="10010" @select="(key) => emit('share', key)">
+                <NButton quaternary size="tiny" class="msg-share-btn" :loading="shareLoading">
+                  <template #icon>
+                    <NIcon :component="ShareSocialOutline" />
+                  </template>
+                  分享
+                </NButton>
+              </NDropdown>
               <NButton
                 v-if="isLast && !isStreamLoad"
                 quaternary
@@ -281,7 +287,7 @@
 // 会话消息组子组件：单条问答对（用户提问 + AI 回答）的纯展示组件。
 // 从 FloatingAgentAssistant.vue 拆出（阶段2），展示逻辑内置、业务动作通过事件上抛。
 // 展开状态（expanded）与折叠面板状态（reasoningMap）由父组件按会话持久化管理。
-import { NButton, NIcon, NImage, NPopover, NSpin } from 'naive-ui'
+import { NButton, NDropdown, NIcon, NImage, NPopover, NSpin } from 'naive-ui'
 import {
   ChevronDownOutline,
   ChevronForwardOutline,
@@ -299,7 +305,7 @@ import {
   ChatbubbleEllipsesOutline
 } from '@vicons/ionicons5'
 import { AsyncMdPreview, AsyncMdEditor } from '../../utils/mdEditorAsync'
-import { ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { sanitizeMd } from './format'
 
 const props = defineProps({
@@ -329,8 +335,13 @@ const props = defineProps({
   currentModelId: { type: [Number, String], default: null }
 })
 
-const emit = defineEmits([
-  'toggle-expand',
+// 分享目标下拉选项：community=社区网站（提示词广场），danmu=弹幕聊天室
+const shareTargetOptions = [
+  { label: '分享到社区网站', key: 'community' },
+  { label: '分享到项目公告和通知', key: 'danmu' },
+]
+
+const emit = defineEmits([  'toggle-expand',
   'toggle-reasoning',
   'edit',
   'copy',
@@ -389,6 +400,25 @@ function formatThinkingDuration(ms) {
   const s = Math.round(ms / 1000)
   return s >= 60 ? Math.floor(s / 60) + 'm' + (s % 60) + 's' : s + 's'
 }
+
+// ---- 思考区标题行实时预览：最新一行思考内容（随流式增量实时刷新） ----
+const reasoningBodyRef = ref(null)
+const reasoningPreview = computed(() => {
+  const s = (props.group?.assistantMsg?.reasoning || '').trimEnd()
+  if (!s) return ''
+  const idx = s.lastIndexOf('\n')
+  const line = (idx >= 0 ? s.slice(idx + 1) : s).trim()
+  return line.length > 80 ? line.slice(0, 80) + '…' : line
+})
+// 思考区展开且思考中时，内容自动滚动到底部
+// 注意：reasoningMap 是 prop，脚本内必须经 props 访问（裸标识符会 ReferenceError 导致滚动失效）
+watch(() => props.group?.assistantMsg?.reasoning, () => {
+  if (!props.reasoningMap?.['r-' + props.group?.assistantIndex] || !thinkingActive(props.group?.assistantMsg || {})) return
+  nextTick(() => {
+    const el = reasoningBodyRef.value
+    if (el) el.scrollTop = el.scrollHeight
+  })
+})
 
 function visibleSteps(item) {
   return (item.steps || []).filter(s => {
@@ -873,6 +903,18 @@ function runningToolName(item) {
   font-size: 13px;
   font-weight: 500;
   color: var(--n-text-color-2);
+  white-space: nowrap;
+}
+/* 标题行实时预览：思考内容最新一行，单行省略，空间不足自动压缩 */
+.msg-reasoning-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--n-text-color-3);
+  opacity: 0.85;
 }
 .msg-reasoning-content {
   font-size: 12px;

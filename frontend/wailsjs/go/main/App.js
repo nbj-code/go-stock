@@ -10,6 +10,10 @@ export function AbortChatWithAgentBySession(arg1) {
   return window['go']['main']['App']['AbortChatWithAgentBySession'](arg1);
 }
 
+export function AbortKlineAI(arg1) {
+  return window['go']['main']['App']['AbortKlineAI'](arg1);
+}
+
 export function AbortNewsAI() {
   return window['go']['main']['App']['AbortNewsAI']();
 }
@@ -68,6 +72,10 @@ export function AnalyzeSentiment(arg1) {
 
 export function AnalyzeSentimentWithFreqWeight(arg1) {
   return window['go']['main']['App']['AnalyzeSentimentWithFreqWeight'](arg1);
+}
+
+export function AskAIAnalysisStream(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['AskAIAnalysisStream'](arg1, arg2, arg3, arg4, arg5, arg6);
 }
 
 export function BackfillTemplateAttribution() {
@@ -286,6 +294,10 @@ export function DisableFilesystemSkill(arg1) {
   return window['go']['main']['App']['DisableFilesystemSkill'](arg1);
 }
 
+export function DownloadImageAsBase64(arg1) {
+  return window['go']['main']['App']['DownloadImageAsBase64'](arg1);
+}
+
 export function EMDictCode(arg1) {
   return window['go']['main']['App']['EMDictCode'](arg1);
 }
@@ -336,6 +348,10 @@ export function FetchAiModels(arg1, arg2, arg3) {
 
 export function FetchAndSaveMarketStatistic() {
   return window['go']['main']['App']['FetchAndSaveMarketStatistic']();
+}
+
+export function FetchDogeStickers(arg1) {
+  return window['go']['main']['App']['FetchDogeStickers'](arg1);
 }
 
 export function FindConceptCodeByName(arg1) {
@@ -1362,6 +1378,10 @@ export function PackSkillToBase64(arg1) {
   return window['go']['main']['App']['PackSkillToBase64'](arg1);
 }
 
+export function PickImageFileAsDataUrl() {
+  return window['go']['main']['App']['PickImageFileAsDataUrl']();
+}
+
 export function PickKBFilePath() {
   return window['go']['main']['App']['PickKBFilePath']();
 }
@@ -1520,6 +1540,10 @@ export function SearchAllKnowledge(arg1, arg2) {
 
 export function SearchCronTasks(arg1) {
   return window['go']['main']['App']['SearchCronTasks'](arg1);
+}
+
+export function SearchDogeStickers(arg1, arg2) {
+  return window['go']['main']['App']['SearchDogeStickers'](arg1, arg2);
 }
 
 export function SearchFundCodes(arg1) {

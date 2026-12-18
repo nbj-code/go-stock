@@ -146,11 +146,13 @@
                     <NIcon :component="DownloadOutline" />
                   </template>
                 </NButton>
-                <NButton quaternary circle size="small" title="分享到社区" :loading="shareLoading" @click="shareAiToCommunity">
-                  <template #icon>
-                    <NIcon :component="ShareSocialOutline" />
-                  </template>
-                </NButton>
+                <NDropdown trigger="click" :options="shareTargetOptions" :z-index="10010" @select="onShareHeaderSelect">
+                  <NButton quaternary circle size="small" title="分享" :loading="shareLoading">
+                    <template #icon>
+                      <NIcon :component="ShareSocialOutline" />
+                    </template>
+                  </NButton>
+                </NDropdown>
                 <NButton quaternary circle size="small" title="关闭" @click="closePanel">
                   <template #icon>
                     <NIcon :component="CloseOutline" />
@@ -193,7 +195,7 @@
                   @open-feedback="openFeedbackDialog(group)"
                   @export-image="(evt) => exportAiReplyImage(group.assistantIndex, evt)"
                   @export-md="exportGroupMarkdown(group)"
-                  @share="shareAiContent(group.assistantMsg)"
+                  @share="(key) => onShareTargetSelect(key, group.assistantMsg)"
                   @regenerate="regenerateMessage(group)"
                   @regenerate-with-model="(mid) => regenerateMessage(group, mid)"
                   @open-report="openReportModal(group)"
@@ -494,6 +496,7 @@
       editor-id="agent-report-modal"
       :sanitize="sanitizeMd"
       class="msg-markdown report-modal-md"
+      @onHtmlChanged="scheduleGlobalLinkify"
     />
   </NModal>
 
@@ -533,7 +536,7 @@
 import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount, onBeforeMount } from 'vue'
 import { useRoute } from 'vue-router'
 import { useEdgeTriggerDrag } from './useEdgeTriggerDrag'
-import { NButton, NCard, NEmpty, NIcon, NImage, NInput, NModal, NPopconfirm, NPopover, NScrollbar, NSelect, NSpin, NSwitch, useMessage } from 'naive-ui'
+import { NButton, NCard, NDropdown, NEmpty, NIcon, NImage, NInput, NModal, NPopconfirm, NPopover, NScrollbar, NSelect, NSpin, NSwitch, useMessage } from 'naive-ui'
 import {
   CloseOutline,
   SparklesOutline,
@@ -556,9 +559,9 @@ import { SearchStock } from '../../wailsjs/go/main/StockService'
 import { ExportSessionMarkdown } from '../../wailsjs/go/main/AgentService'
 import { models } from '../../wailsjs/go/models'
 import { EventsOff, EventsOn } from '../../wailsjs/runtime'
-import html2canvas from 'html2canvas'
 import { AsyncMdPreview, AsyncMdEditor } from '../utils/mdEditorAsync'
 import { getEffectiveVip } from '../utils/vipStatus'
+import { shareToDanmuChat, isShareInFlight } from '../utils/danmuShare'
 import StockLightweightKlineChart from './StockLightweightKlineChart.vue'
 import MessageGroup from './agent/MessageGroup.vue'
 import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from './kline/useKlineModalFit'
@@ -951,7 +954,8 @@ watch(klineModalShow, (v) => {
 
 // 匹配股票代码：带显式前缀/后缀的代码（高置信度）+ 6位 A 股代码（首位 6/0/3/8/9）
 // 注意：\d{6}\.(?:SH|SZ|BJ) 必须排在 [60389]\d{5} 之前，否则会先匹配纯数字部分
-const STOCK_CODE_REGEX = /\b(?:(?:sh|sz|bj)\d{6}|\d{6}\.(?:SH|SZ|BJ)|hk\d{4,5}|\d{4,5}\.HK|gb_[a-zA-Z]{1,6}|[A-Z]{1,6}\.US|\d{4,6}\.CSI|100\.[A-Z]+|[60389]\d{5})\b/g
+// i 标志：大小写形式都能命中（000721.SZ / 000721.sz / SZ000721 等），下游 toEastMoneyCode 统一归一化
+const STOCK_CODE_REGEX = /\b(?:(?:sh|sz|bj)\d{6}|\d{6}\.(?:SH|SZ|BJ)|hk\d{4,5}|\d{4,5}\.HK|gb_[a-zA-Z]{1,6}|[A-Z]{1,6}\.US|\d{4,6}\.CSI|100\.[A-Z]+|[60389]\d{5})\b/gi
 
 /** 将各类股票代码归一化为东方财富格式（如 600519.SH / 00700.HK / AAPL.US），与 stock.vue 一致 */
 function toEastMoneyCode(code) {
@@ -1176,9 +1180,12 @@ function linkifyStocksInPreview(scopeRoot) {
       const match = STOCK_CODE_REGEX.exec(text)
       if (!match || match[0] !== text) return
       // 仅处理 linkify 自动链接（href 为代码本身或 http://代码），保留用户真实 markdown 链接
-      const href = a.getAttribute('href') || ''
+      // 注意：linkify-it 生成 href 时会把域名转成小写（000721.SZ → http://000721.sz），
+      // 必须大小写不敏感比较，否则 .SZ/.SH 形式的代码链接会被当成真实外链漏掉
+      const href = (a.getAttribute('href') || '').replace(/\/+$/, '').toLowerCase()
       const code = parseStockCodeMatch(text)
-      const isAutoLink = href === text || href === 'http://' + text || href === 'https://' + text
+      const textLower = text.toLowerCase()
+      const isAutoLink = href === textLower || href === 'http://' + textLower || href === 'https://' + textLower
       if (!isAutoLink) return
       const name = nameForCode(code)
       a.classList.add('stock-link')
@@ -1513,6 +1520,67 @@ function shareAiContent(msg) {
   shareTextToCommunity(text, findPrecedingUserQuestion(msg))
 }
 
+// 分享目标下拉：community=社区网站（提示词广场），danmu=弹幕聊天室
+const shareTargetOptions = [
+  { label: '分享到社区网站', key: 'community' },
+  { label: '分享到项目公告和通知', key: 'danmu' },
+]
+
+async function shareAiToDanmu(msg) {
+  const text = (msg?.content ?? '').trim()
+  if (!text) {
+    shareTipText.value = '暂无可分享的 AI 回答内容'
+    shareTipVisible.value = true
+    return
+  }
+  if (isShareInFlight()) {
+    shareTipText.value = '分享正在处理中，请稍候'
+    shareTipVisible.value = true
+    return
+  }
+  // 长文本需渲染图片并上传图床，耗时数秒，期间按钮 loading 防重复点击
+  shareLoading.value = true
+  try {
+    await shareToDanmuChat(text, findPrecedingUserQuestion(msg))
+  } finally {
+    shareLoading.value = false
+  }
+}
+
+/** MessageGroup 分享下拉选择：按 key 分发到社区或聊天室 */
+function onShareTargetSelect(key, msg) {
+  if (key === 'danmu') {
+    shareAiToDanmu(msg)
+  } else {
+    shareAiContent(msg)
+  }
+}
+
+/** 头部分享下拉：分享最近一条 AI 回复 */
+async function onShareHeaderSelect(key) {
+  if (key === 'danmu') {
+    const text = getLastAssistantContent()
+    if (!text) {
+      shareTipText.value = '暂无可分享的 AI 回复内容'
+      shareTipVisible.value = true
+      return
+    }
+    if (isShareInFlight()) {
+      shareTipText.value = '分享正在处理中，请稍候'
+      shareTipVisible.value = true
+      return
+    }
+    shareLoading.value = true
+    try {
+      await shareToDanmuChat(text, getLastUserQuestion())
+    } finally {
+      shareLoading.value = false
+    }
+  } else {
+    shareAiToCommunity()
+  }
+}
+
 function getLastAssistantContent() {
   for (let i = messages.value.length - 1; i >= 0; i--) {
     const m = messages.value[i]
@@ -1591,6 +1659,7 @@ async function exportAiReplyImage(assistantIndex, evt) {
     target.style.overflow = 'visible'
     target.style.overflowY = 'visible'
     await nextTick()
+    const {default: html2canvas} = await import('html2canvas')
     const canvas = await html2canvas(target, {
       useCORS: true,
       scale: 2,
@@ -1768,9 +1837,11 @@ async function togglePanel() {
 
 function scrollToBottom(force = false) {
   // 用户翻阅历史时不打扰；发送消息/切换会话/打开面板等场景 force=true 强制跟随
+  // 流式跟随用瞬时滚动（auto）：平滑动画（smooth）在输出密集时会滞后于内容增长，
+  // 瞬时距底距离被动画放大到超过 80px 阈值，被 onMsgScroll 误判为用户上翻而中断跟随
   if (!force && userScrolledUp.value) return
   nextTick(() => {
-    scrollbarRef.value?.scrollTo({ top: 99999, behavior: 'smooth' })
+    scrollbarRef.value?.scrollTo({ top: 99999, behavior: force ? 'smooth' : 'auto' })
   })
 }
 
@@ -1845,8 +1916,8 @@ const followUpChips = ref([])
 
 function extractCodesFromText(text) {
   const codes = []
-  // 复制正则源避免共享 lastIndex 污染 linkify 逻辑
-  const re = new RegExp(STOCK_CODE_REGEX.source, 'g')
+  // 复制正则源避免共享 lastIndex 污染 linkify 逻辑（flags 同步保留 i 标志）
+  const re = new RegExp(STOCK_CODE_REGEX.source, STOCK_CODE_REGEX.flags)
   let m
   while ((m = re.exec(text)) !== null) {
     const code = parseStockCodeMatch(m[0])
