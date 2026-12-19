@@ -7,6 +7,7 @@ import {context} from '../models';
 import {futures} from '../models';
 import {main} from '../models';
 import {lo} from '../models';
+import {stock} from '../models';
 import {localapi} from '../models';
 
 export function AbortChatWithAgent():Promise<void>;
@@ -362,6 +363,8 @@ export function GetFundTop10Holdings(arg1:string):Promise<Array<data.FundHolding
 export function GetFuturesMemberRank(arg1:string,arg2:string):Promise<Array<data.FuturesMemberRank>>;
 
 export function GetFuturesPositionTrend(arg1:string,arg2:string,arg3:number):Promise<data.FuturesPositionResp>;
+
+export function GetFuturesTermStructure(arg1:string):Promise<stock.FuturesTermStructureResp>;
 
 export function GetGlobalIndexTrend(arg1:string):Promise<data.GlobalIndexTrendResult>;
 
