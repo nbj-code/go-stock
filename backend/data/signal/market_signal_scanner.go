@@ -30,6 +30,26 @@ import (
 // 信号算法所需最少 K 线根数（与前端 signalMonitor.ts MIN_BARS 一致，低于此值门控会静默失效）
 const marketScanMinBars = 300
 
+// 缠论买卖点扫描所需最少 K 线根数：严格笔至少 4 根合并 K 线间隔 + 三笔背驰结构，60 根足够
+const marketChanMinBars = 60
+
+var marketChanValidTypes = map[string]bool{
+	"B1": true, "B2": true, "B3": true,
+	"S1": true, "S2": true, "S3": true,
+}
+
+// marketChanTypeSet 解析缠论信号类型筛选；空集合=全部六类
+func marketChanTypeSet(types []string) map[string]bool {
+	set := map[string]bool{}
+	for _, t := range types {
+		t = strings.ToUpper(strings.TrimSpace(t))
+		if marketChanValidTypes[t] {
+			set[t] = true
+		}
+	}
+	return set
+}
+
 // dailyLikeKlt 日K类周期（分时之外；与前端 constants.ts DAILY_LIKE_KLT 一致）
 func dailyLikeKlt(klt string) bool {
 	switch klt {
@@ -156,6 +176,10 @@ func (s *marketSignalScanner) run(ctx context.Context, req stockdata.MarketSigna
 	if klt == "" {
 		klt = "101"
 	}
+	req.Mode = strings.ToLower(strings.TrimSpace(req.Mode))
+	if req.Mode != "chan" {
+		req.Mode = "buysell"
+	}
 	if req.MinScore != 4 && req.MinScore != 6 && req.MinScore != 7 {
 		req.MinScore = 6
 	}
@@ -274,8 +298,12 @@ func (s *marketSignalScanner) scanOne(ctx context.Context, st stockdata.TdxStock
 	if stockcode.IsOnExchangeFund(st.Code) {
 		adjust = "none"
 	}
+	minBars := marketScanMinBars
+	if req.Mode == "chan" {
+		minBars = marketChanMinBars
+	}
 	bars := stockdata.TdxKLineData(st.StockCode, klt, limit, adjust)
-	if bars == nil || len(*bars) < marketScanMinBars {
+	if bars == nil || len(*bars) < minBars {
 		return // 根数不足（新股/长期停牌）：门控会静默失效，不出信号
 	}
 	rows := *bars
@@ -309,17 +337,6 @@ func (s *marketSignalScanner) scanOne(ctx context.Context, st stockdata.TdxStock
 		}
 	}
 
-	opts := &BuySellPointsOptions{
-		MinScore:      float64(req.MinScore),
-		MinGroups:     minGroups,
-		DayKeys:       dayKeys,
-		Intraday:      intraday,
-		Opens:         opens,
-		Amounts:       amounts,
-		TurnoverRates: turnovers,
-	}
-	buys, sells := BuySellPointsValues(highs, lows, closes, vols, opts)
-
 	// 时间窗口：最近 recentDays 个交易日（按 K 线出现过的自然日保序去重后取末尾，与前端口径一致）
 	allowDays := map[string]bool{}
 	{
@@ -344,6 +361,24 @@ func (s *marketSignalScanner) scanOne(ctx context.Context, st stockdata.TdxStock
 	last := n - 1
 	latestClose := closes[last]
 	latestPct, _ := strconv.ParseFloat(rows[last].ChangePercent, 64)
+
+	// 缠论买卖点模式：只按 B1/B2/B3/S1/S2/S3 选股，不跑 15 路共振打分
+	if req.Mode == "chan" {
+		s.emitChanHits(ctx, st, klt, rows, dayKeys, times, closes, highs, lows, vols,
+			allowDays, last, latestClose, latestPct, marketChanTypeSet(req.ChanTypes), cbs)
+		return
+	}
+
+	opts := &BuySellPointsOptions{
+		MinScore:      float64(req.MinScore),
+		MinGroups:     minGroups,
+		DayKeys:       dayKeys,
+		Intraday:      intraday,
+		Opens:         opens,
+		Amounts:       amounts,
+		TurnoverRates: turnovers,
+	}
+	buys, sells := BuySellPointsValues(highs, lows, closes, vols, opts)
 
 	emitHit := func(kind string, pts []BuySellPoint) {
 		for _, p := range pts {
@@ -383,4 +418,53 @@ func (s *marketSignalScanner) scanOne(ctx context.Context, st stockdata.TdxStock
 	}
 	emitHit("buy", buys)
 	emitHit("sell", sells)
+}
+
+// emitChanHits 缠论买卖点命中推送：与前端 chan.ts 严格同口径，按信号类型与时间窗口过滤。
+func (s *marketSignalScanner) emitChanHits(ctx context.Context, st stockdata.TdxStockBasic, klt string,
+	rows []stockdata.KLineData, dayKeys []string, times []int64, closes, highs, lows, vols []float64,
+	allowDays map[string]bool, last int, latestClose, latestPct float64,
+	chanTypes map[string]bool, cbs MarketSignalScanCallbacks) {
+
+	for _, sg := range ChanSignals(highs, lows, closes, vols) {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+		if sg.RawIdx < 0 || sg.RawIdx > last || !allowDays[dayKeys[sg.RawIdx]] {
+			continue
+		}
+		if len(chanTypes) > 0 && !chanTypes[sg.Kind] {
+			continue
+		}
+		reasons := sg.Kind
+		if sg.Pending {
+			reasons += "、待确认"
+		}
+		hit := MarketSignalHit{
+			StockCode:   st.StockCode,
+			Code:        st.Code,
+			Name:        st.Name,
+			Market:      st.Market,
+			Klt:         klt,
+			Kind:        sg.Side,
+			Time:        times[sg.RawIdx],
+			TimeText:    rows[sg.RawIdx].Day,
+			Price:       closes[sg.RawIdx],
+			SignalPrice: sg.Price,
+			Score:       0, // 缠论模式不参与 15 路共振打分
+			Reasons:     reasons,
+			LatestClose: latestClose,
+			LatestPct:   latestPct,
+			Lag:         last - sg.RawIdx,
+			Bars:        len(rows),
+		}
+		s.mu.Lock()
+		s.progress.Hits++
+		s.mu.Unlock()
+		if cbs.OnHit != nil {
+			cbs.OnHit(hit)
+		}
+	}
 }

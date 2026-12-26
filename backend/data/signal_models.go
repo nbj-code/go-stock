@@ -68,6 +68,8 @@ type MarketSignalScanRequest struct {
 	Klt        string   `json:"klt"`        // 周期（101=日K，5/15/30/60=分时…）
 	MinScore   int      `json:"minScore"`   // 灵敏度档：4=灵敏 6=标准 7=严格（与前端 BUY_SELL_SCORE_OPTIONS 一致）
 	RecentDays int      `json:"recentDays"` // 只保留最近 N 个交易日内的信号
+	Mode       string   `json:"mode"`       // 扫描模式：buysell（默认，15路共振）/ chan（缠论买卖点）
+	ChanTypes  []string `json:"chanTypes"`  // 缠论信号类型 B1/B2/B3/S1/S2/S3；空=全部
 }
 
 // MarketSignalScanProgress 扫描进度快照

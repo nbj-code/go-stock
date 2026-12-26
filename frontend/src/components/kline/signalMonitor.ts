@@ -26,6 +26,7 @@ import { IsHKTradingTime, IsTradingTime, IsUSTradingTime } from '../../../wailsj
 import { GetOKXPositionListEnv } from '../../../wailsjs/go/main/TradeService'
 import { ClearSignalRecords, GetSignalRecordPage, GetSignalStats, GetSignalScanInterval, SetSignalScanInterval, NotifySignal, SaveSignalRecords } from '../../../wailsjs/go/main/MonitorService'
 import { buySellPointsValues, temaTurnPointsValues, hullTurnPointsValues, BUY_SELL_MAX_SCORE, BUY_SELL_ROUTES } from './calc'
+import { chanSignalsOnly } from './calc/chan'
 import { runOkxTrendScan, scanOneTrend } from './okxTrendScanner'
 import { extractOHLCV } from './bars'
 import { BUY_SELL_SCORE_OPTIONS, CN_TZ, DAILY_LIKE_KLT, DEFAULT_ADJUST, INTERVALS } from './constants'
@@ -102,7 +103,19 @@ export const SIGNAL_FAMILY_OPTIONS = [
   { value: 'buysell', label: '买卖点（15 路共振·可选指标组合）' },
   { value: 'tema', label: 'TEMA 转折（T确）' },
   { value: 'hull', label: 'Hull 转折（H确）' },
+  { value: 'chan', label: '缠论买卖点（B1/B2/B3/S1/S2/S3）' },
 ]
+
+/** 某套监控实例可选的信号族：缠论买卖点只对股票监控开放，自动交易实例不按缠论信号下单 */
+export function signalFamilyOptionsFor(id: string) {
+  return id === 'stock' ? SIGNAL_FAMILY_OPTIONS : SIGNAL_FAMILY_OPTIONS.filter((o) => o.value !== 'chan')
+}
+
+/** 缠论信号标签：从 detail 前缀取 B1/S2 等代码，运行期与 SQLite 落库记录同一口径 */
+export function chanSignalLabel(s: { detail?: string; kind?: string }) {
+  const m = /^([BS][123])\b/.exec(String(s?.detail || ''))
+  return `缠论${m ? m[1] : ''}${s?.kind === 'buy' ? '买点' : '卖点'}`
+}
 
 /** 提醒渠道（app=系统通知+应用内横幅） */
 export const SIGNAL_CHANNEL_OPTIONS = [
@@ -322,7 +335,7 @@ export function formatSignalTriggerTime(ms) {
 /** 后端记录 → 面板条目；id 与运行期拼法一致，供 v-for key 使用 */
 function toSignalItem(r) {
   return {
-    id: `${r.code}|${r.klt}|${r.family === 'tema' || r.family === 'hull' ? r.family : 'bs'}|${r.kind}|${r.time}`,
+    id: `${r.code}|${r.klt}|${['tema', 'hull', 'chan'].includes(r.family) ? r.family : 'bs'}|${r.kind}|${r.time}`,
     code: r.code,
     name: r.name || r.code,
     klt: r.klt,
@@ -455,6 +468,7 @@ interface MonitorOptions {
 }
 
 export function createSignalMonitor(opts: MonitorOptions) {
+  const familyOptions = signalFamilyOptionsFor(opts.id)
   const state = reactive({
     /** 总开关 */
     enabled: false,
@@ -574,7 +588,7 @@ export function createSignalMonitor(opts: MonitorOptions) {
       }
       if (['score', 'any', 'all'].includes(d.buySellCombMode)) state.buySellCombMode = d.buySellCombMode
       if (Array.isArray(d.families)) {
-        const valid = d.families.filter((f) => SIGNAL_FAMILY_OPTIONS.some((o) => o.value === f))
+        const valid = d.families.filter((f) => familyOptions.some((o) => o.value === f))
         if (valid.length) state.families = valid
       }
       if (Array.isArray(d.channels)) {
@@ -916,7 +930,7 @@ export function createSignalMonitor(opts: MonitorOptions) {
     const minScore = state.minScore
     if (rows.length < MIN_BARS) return []
 
-    const { times, highs, lows, closes, vols, days } = extractOHLCV(rows)
+    const { times, opens, highs, lows, closes, vols, days } = extractOHLCV(rows)
     if (closes.length < MIN_BARS) return []
 
     const intraday = !DAILY_LIKE_KLT.has(klt)
@@ -925,6 +939,7 @@ export function createSignalMonitor(opts: MonitorOptions) {
     const bsCtx = `${entry.code}|${klt}`
     const temaCtx = `${entry.code}|${klt}`
     const hullCtx = `${entry.code}|${klt}`
+    const chanCtx = `${entry.code}|${klt}`
     const key = `${entry.code}|${klt}`
     // 基线指纹必须包含路由/模式配置：否则用户改配置后旧基线不重建，
     // 新配置下的首评信号会被旧基线吞掉（或放行旧配置下已不成立的信号）
@@ -932,7 +947,7 @@ export function createSignalMonitor(opts: MonitorOptions) {
 
     let st = baselines.get(key)
     if (!st || st.ctx !== ctx) {
-      st = { ctx, buy: null, sell: null, temaBuy: null, temaSell: null, hullBuy: null, hullSell: null }
+      st = { ctx, buy: null, sell: null, temaBuy: null, temaSell: null, hullBuy: null, hullSell: null, chanBuy: null, chanSell: null }
       baselines.set(key, st)
     }
     const fresh = !st.ready
@@ -1073,6 +1088,37 @@ export function createSignalMonitor(opts: MonitorOptions) {
       }
       pushIfNew(buyItem, 'buy')
       pushIfNew(sellItem, 'sell')
+    }
+
+    if (state.families.includes('chan')) {
+      // 缠论买卖点与全市场扫描、K 线主图共用同一份 TS 口径（chanSignalsOnly → chanFindSignals），
+      // 只取严格笔 + MACD 面积/量能背驰，不依赖中枢，pending 笔信号带「待确认」提示。
+      const signals = chanSignalsOnly({ opens, highs, lows, closes, vols }).map((sg) => ({ ...sg, i: sg.rawIdx }))
+      const buyItem = latestItem(times, signals.filter((it) => it.side === 'buy'))
+      const sellItem = latestItem(times, signals.filter((it) => it.side === 'sell'))
+      const pushIfNew = (sg, kind, baseField) => {
+        const time = sg ? times[sg.i] : null
+        const prev = st[baseField]
+        st[baseField] = time
+        if (fresh || time == null || prev == null || time <= prev) return
+        if (!withinPushWindow(times, sg)) return
+        out.push({
+          id: `${entry.code}|${klt}|chan|${kind}|${time}`,
+          code: entry.code,
+          name: entry.name || entry.code,
+          klt,
+          family: 'chan',
+          kind,
+          time,
+          // 成交价取信号确认 K 线收盘价，与买卖点/T确/H确流水一致（B/S 箭头价仅作图表标注）
+          price: typeof closes[sg.i] === 'number' ? closes[sg.i] : null,
+          score: null,
+          detail: `${sg.kind} ${sg.note}${sg.pending ? '（待确认）' : ''}`,
+          claim: `${chanCtx}|chan|${kind}|${time}`,
+        })
+      }
+      pushIfNew(buyItem, 'buy', 'chanBuy')
+      pushIfNew(sellItem, 'sell', 'chanSell')
     }
 
     return out
@@ -1289,6 +1335,7 @@ export function createSignalMonitor(opts: MonitorOptions) {
 
   function buildMessage(signals) {
     const labelOf = (s) => {
+      if (s.family === 'chan') return chanSignalLabel(s)
       if (s.family === 'tema') return s.kind === 'buy' ? 'T确买点' : 'T确卖点'
       if (s.family === 'hull') return s.kind === 'buy' ? 'H确买点' : 'H确卖点'
       return s.kind === 'buy' ? '买点' : '卖点'
@@ -1367,7 +1414,13 @@ export function createSignalMonitor(opts: MonitorOptions) {
     for (const s of hit) {
       names.set(s.code, speakName(s))
       if (!state.sound || !claimAlertToneOnce(s.claim)) continue
-      if (s.family === 'tema' || s.family === 'hull') {
+      if (s.family === 'chan') {
+        // 不念「B1/S2」：语音会逐字符读成「b 一」，只播方向 + 缠论来源
+        tones.push({
+          tone: s.kind === 'buy' ? 'tema-buy' : 'tema-sell',
+          say: `${names.get(s.code)} 缠论${s.kind === 'buy' ? '买点' : '卖点'}`,
+        })
+      } else if (s.family === 'tema' || s.family === 'hull') {
         // 不念「T确」：语音会把拉丁字母逐字读出来，不如「转折买点」清楚；
         // Hull 音译「赫尔」可念，前缀区分同票同时触发的 TEMA / Hull 转折
         tones.push({

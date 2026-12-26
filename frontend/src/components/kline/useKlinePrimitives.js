@@ -7,6 +7,9 @@ import { createSmiZonePrimitive } from './smiZonePrimitive'
 import { createDivergencePrimitive } from './divergencePrimitive'
 import { createBuySellPrimitive } from './buySellPrimitive'
 import { createTemaTurnPrimitive } from './temaTurnPrimitive'
+import { createChanPrimitive } from './chanPrimitive'
+import { createChanSegmentPrimitive } from './chanSegmentPrimitive'
+import { createChanSegPivotPrimitive } from './chanSegPivotPrimitive'
 import { extractOHLCV } from './bars'
 import {
   tdSequentialValues,
@@ -18,6 +21,7 @@ import {
   divergenceValues,
   buySellPointsValues,
   temaTurnPointsValues,
+  chanAnalyze,
 } from './calc'
 import { DAILY_LIKE_KLT, BUY_SELL_SCORE_OPTIONS } from './constants'
 import {
@@ -51,6 +55,9 @@ export function useKlinePrimitives(deps) {
     buySellAlertSound,
     showTemaTurn,
     temaTurnAlertSound,
+    showChan,
+    showChanSeg,
+    showChanSegPivot,
   } = deps
 
   let volumeProfilePrimitive = null
@@ -83,6 +90,13 @@ export function useKlinePrimitives(deps) {
   let temaTurnPrimitive = null
   const temaTurnCache = { version: -1, klt: '', data: null }
   const temaTurnAlertState = { ready: false, ctx: '', buy: null, sell: null }
+
+  let chanPrimitive = null
+  const chanCache = { version: -1, data: null }
+  const chanBarsCache = { version: -1, data: null }
+
+  let chanSegPrimitive = null
+  let chanSegPivotPrimitive = null
 
   function detachSafely(primitive) {
     const series = getCandleSeries()
@@ -446,6 +460,61 @@ export function useKlinePrimitives(deps) {
     temaTurnAlertState.ready = false
   }
 
+  // ===== 缠论结构（笔 / 中枢 / 买卖点） =====
+  function getChanBars() {
+    if (chanBarsCache.version !== mergedRawRowsVersion.value) {
+      chanBarsCache.data = extractOHLCV(getMergedRawRows())
+      chanBarsCache.version = mergedRawRowsVersion.value
+    }
+    return chanBarsCache.data
+  }
+
+  function getChanData() {
+    if (chanCache.version === mergedRawRowsVersion.value) return chanCache.data
+    const { opens, highs, lows, closes, vols } = getChanBars()
+    chanCache.data = chanAnalyze({ opens, highs, lows, closes, vols })
+    chanCache.version = mergedRawRowsVersion.value
+    return chanCache.data
+  }
+
+  function syncChanPrimitive() {
+    const series = getCandleSeries()
+    if (showChan.value) {
+      if (!chanPrimitive && series) {
+        chanPrimitive = createChanPrimitive(series, getChanBars, getChanData)
+      }
+      chanPrimitive?.requestRedraw()
+      return
+    }
+    chanPrimitive = detachSafely(chanPrimitive)
+  }
+
+  // ===== 缠论严格线段（阶段 1：只画线段，不改中枢/买卖点） =====
+  function syncChanSegPrimitive() {
+    const series = getCandleSeries()
+    if (showChanSeg.value) {
+      if (!chanSegPrimitive && series) {
+        chanSegPrimitive = createChanSegmentPrimitive(series, getChanBars, getChanData)
+      }
+      chanSegPrimitive?.requestRedraw()
+      return
+    }
+    chanSegPrimitive = detachSafely(chanSegPrimitive)
+  }
+
+  // ===== 缠论线段中枢（阶段 2：由严格线段构成，不参与买卖点） =====
+  function syncChanSegPivotPrimitive() {
+    const series = getCandleSeries()
+    if (showChanSegPivot.value) {
+      if (!chanSegPivotPrimitive && series) {
+        chanSegPivotPrimitive = createChanSegPivotPrimitive(series, getChanBars, getChanData)
+      }
+      chanSegPivotPrimitive?.requestRedraw()
+      return
+    }
+    chanSegPivotPrimitive = detachSafely(chanSegPivotPrimitive)
+  }
+
   function syncAllPrimitives() {
     syncVolumeProfilePrimitive()
     syncChipDistPrimitive()
@@ -455,6 +524,9 @@ export function useKlinePrimitives(deps) {
     syncDivergencePrimitive()
     syncBuySellPrimitive()
     syncTemaTurnPrimitive()
+    syncChanPrimitive()
+    syncChanSegPrimitive()
+    syncChanSegPivotPrimitive()
   }
 
   function detachAllPrimitives() {
@@ -467,6 +539,9 @@ export function useKlinePrimitives(deps) {
     divergencePrimitive = detachSafely(divergencePrimitive)
     buySellPrimitive = detachSafely(buySellPrimitive)
     temaTurnPrimitive = detachSafely(temaTurnPrimitive)
+    chanPrimitive = detachSafely(chanPrimitive)
+    chanSegPrimitive = detachSafely(chanSegPrimitive)
+    chanSegPivotPrimitive = detachSafely(chanSegPivotPrimitive)
   }
 
   return {
@@ -480,11 +555,15 @@ export function useKlinePrimitives(deps) {
     syncDivergencePrimitive,
     syncBuySellPrimitive,
     syncTemaTurnPrimitive,
+    syncChanPrimitive,
+    syncChanSegPrimitive,
+    syncChanSegPivotPrimitive,
     syncAllPrimitives,
     detachAllPrimitives,
     clearPocPriceLine,
     getVolumeProfileBars,
     getBuySellData,
     getTemaTurnData,
+    getChanData,
   }
 }

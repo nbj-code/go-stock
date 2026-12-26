@@ -3171,6 +3171,8 @@ export namespace data {
 	    klt: string;
 	    minScore: number;
 	    recentDays: number;
+	    mode: string;
+	    chanTypes: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new MarketSignalScanRequest(source);
@@ -3183,6 +3185,8 @@ export namespace data {
 	        this.klt = source["klt"];
 	        this.minScore = source["minScore"];
 	        this.recentDays = source["recentDays"];
+	        this.mode = source["mode"];
+	        this.chanTypes = source["chanTypes"];
 	    }
 	}
 	export class MassBacktestProgress {

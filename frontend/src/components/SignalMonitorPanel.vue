@@ -29,7 +29,7 @@ import { BUY_SELL_MAX_SCORE, BUY_SELL_ROUTES, BUY_SELL_ROUTE_GROUPS } from './kl
 import { alertSpeechAvailable, primeAlertSpeech, speakAlertText } from './kline/alertSound'
 import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from './kline/useKlineModalFit'
 import {
-  SIGNAL_CHANNEL_OPTIONS, SIGNAL_FAMILY_OPTIONS, SIGNAL_INTERVAL_OPTIONS, SIGNAL_POOL_LIMIT,
+  SIGNAL_CHANNEL_OPTIONS, SIGNAL_INTERVAL_OPTIONS, SIGNAL_POOL_LIMIT, chanSignalLabel, signalFamilyOptionsFor,
   SIGNAL_STATS_PRESETS, SCAN_INTERVAL_OPTIONS, applySignalScanTick, canUseSignalMonitor, formatSignalTime, formatSignalTriggerTime, persistMonitorSettings,
   stockMonitor, okxMonitor, okxLiveMonitor, bnMonitor, bnLiveMonitor, startSignalMonitors,
 } from './kline/signalMonitor'
@@ -267,6 +267,7 @@ const lastTickText = computed(() => {
 })
 
 function labelOf(s) {
+  if (s.family === 'chan') return chanSignalLabel(s).replace('买点', '买').replace('卖点', '卖')
   if (s.family === 'tema') return s.kind === 'buy' ? 'T确买' : 'T确卖'
   if (s.family === 'hull') return s.kind === 'buy' ? 'H确买' : 'H确卖'
   return s.kind === 'buy' ? '买点' : '卖点'
@@ -935,7 +936,7 @@ onBeforeUnmount(() => {
             </NFlex>
             <NCheckboxGroup v-model:value="mon.state.families" style="margin-top: 8px;">
               <NFlex :size="14">
-                <NCheckbox v-for="o in SIGNAL_FAMILY_OPTIONS" :key="o.value" :value="o.value" :label="o.label" />
+                <NCheckbox v-for="o in signalFamilyOptionsFor(mon.id)" :key="o.value" :value="o.value" :label="o.label" />
               </NFlex>
             </NCheckboxGroup>
             <!-- 买卖点指标组合：勾选 buysell 族后出现；三套实例各自独立配置与持久化 -->

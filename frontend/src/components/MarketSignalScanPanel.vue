@@ -38,6 +38,17 @@ const boardOptions = [
   { label: '科创板', value: 'star' },
   { label: '北交所', value: 'bj' },
 ]
+/** 扫描模式：buysell=15 路共振买卖点；chan=缠论买卖点（可单独用于全市场选股） */
+const scanMode = ref('buysell')
+/** 当前结果集所属模式（避免扫描后切模式导致列头与数据错位） */
+const resultMode = ref('buysell')
+const modeOptions = [
+  { label: '缠论买卖点（B1/B2/B3/S1/S2/S3）', value: 'chan' },
+  { label: '买卖点共振（15 路）', value: 'buysell' },
+]
+/** 缠论信号类型（多选，不选=全部六类） */
+const chanTypes = ref([])
+const chanTypeOptions = ['B1', 'B2', 'B3', 'S1', 'S2', 'S3'].map((v) => ({ label: v, value: v }))
 const klt = ref('101')
 const kltOptions = [
   { label: '日K', value: '101' },
@@ -133,6 +144,7 @@ const visibleRows = computed(() => {
 
 async function startScan() {
   rows.value = []
+  resultMode.value = scanMode.value
   progress.value.error = ''
   try {
     await StartMarketSignalScan({
@@ -141,6 +153,8 @@ async function startScan() {
       klt: klt.value,
       minScore: minScore.value,
       recentDays: recentDays.value,
+      mode: scanMode.value,
+      chanTypes: chanTypes.value,
     })
     progress.value = { ...progress.value, running: true, scanned: 0, hits: 0, finishedAt: 0 }
   } catch (e) {
@@ -269,7 +283,7 @@ async function exportExcel() {
   const fname = `全市场买卖点扫描_${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.xlsx`
   const cols = [
     { title: '股票名称', key: 'name' }, { title: '代码', key: 'code' }, { title: '市场', key: 'market' },
-    { title: '方向', key: 'kind' }, { title: '信号强度', key: 'score' }, { title: '信号时间', key: 'timeText' },
+    { title: '方向', key: 'kind' }, { title: resultMode === 'chan' ? '缠论信号' : '信号强度', key: 'score' }, { title: '信号时间', key: 'timeText' },
     { title: '距最新根数', key: 'lag' }, { title: '信号价', key: 'price' },
     { title: '最新价', key: 'latestClose' }, { title: '当日涨跌%', key: 'latestPct' },
     { title: '相对信号涨跌%', key: 'vsSignal' }, { title: '命中信号', key: 'reasons' },
@@ -280,7 +294,8 @@ async function exportExcel() {
     const vs = pctVsSignal(r)
     return {
       name: r.name || '', code: r.code || '', market: mk[r.market] || r.market || '',
-      kind: r.kind === 'buy' ? '买点' : '卖点', score: Number(r.score) || 0,
+      kind: r.kind === 'buy' ? '买点' : '卖点',
+      score: resultMode === 'chan' ? (r.reasons || '') : (Number(r.score) || 0),
       timeText: r.timeText || '', lag: Number(r.lag) || 0, price: Number(r.price) || 0,
       latestClose: Number(r.latestClose) || 0, latestPct: Number(r.latestPct) || 0,
       vsSignal: vs === null || vs === undefined ? '' : Number(vs),
@@ -310,6 +325,10 @@ async function exportExcel() {
       </NFlex>
       <!-- 扫描条件行：影响扫描本身的参数 -->
       <NFlex :size="8" align="center" style="margin-top: 8px;">
+        <div class="field" style="flex: 1.3;">
+          <NText depth="3" style="font-size: 12px;">扫描模式</NText>
+          <NSelect v-model:value="scanMode" :options="modeOptions" :z-index="10002" style="width: 100%;" />
+        </div>
         <div class="field" style="flex: 1.2;">
           <NText depth="3" style="font-size: 12px;">市场范围（不选=全部）</NText>
           <NSelect v-model:value="markets" multiple clearable :options="marketOptions" :z-index="10002" style="width: 100%;" />
@@ -322,7 +341,11 @@ async function exportExcel() {
           <NText depth="3" style="font-size: 12px;">周期</NText>
           <NSelect v-model:value="klt" :options="kltOptions" :z-index="10002" style="width: 100%;" />
         </div>
-        <div class="field">
+        <div class="field" v-if="scanMode === 'chan'" style="flex: 1.4;">
+          <NText depth="3" style="font-size: 12px;">缠论信号（不选=全部）</NText>
+          <NSelect v-model:value="chanTypes" multiple clearable :options="chanTypeOptions" :max-tag-count="2" :z-index="10002" style="width: 100%;" />
+        </div>
+        <div class="field" v-else>
           <NText depth="3" style="font-size: 12px;">灵敏度</NText>
           <NSelect v-model:value="minScore" :options="scoreOptions" :z-index="10002" style="width: 100%;" />
         </div>
@@ -390,8 +413,10 @@ async function exportExcel() {
         </div>
       </NFlex>
       <NText depth="3" style="font-size: 12px; display: block; margin-top: 6px;">
-        数据源为通达信行情（gotdx），逐只拉取 K 线并用与图表同口径的买卖点共振算法打分；
-        全市场数千只，扫描需数分钟，可随时停止。时间范围=只保留最近 N 个交易日内确认的信号。
+        {{ scanMode === 'chan'
+          ? '缠论模式：逐只拉取 K 线，按严格笔 + MACD 面积/量能背驰判定 B1/B2/B3/S1/S2/S3，与图表「缠论」开关同口径；可只选买点或卖点在全部股票中选股。'
+          : '数据源为通达信行情（gotdx），逐只拉取 K 线并用与图表同口径的买卖点共振算法打分；' }}
+        全市场数千只，扫描需数分钟，可随时停止。时间范围=只保留最近 N 个交易日内的信号。
       </NText>
     </div>
 
@@ -422,7 +447,7 @@ async function exportExcel() {
         <div class="rt-row rt-head">
           <div class="rt-c stock">股票</div>
           <div class="rt-c dir">方向</div>
-          <div class="rt-c score">强度</div>
+          <div class="rt-c score">{{ resultMode === 'chan' ? '缠论信号' : '强度' }}</div>
           <div class="rt-c time">信号时间</div>
           <div class="rt-c num">信号价</div>
           <div class="rt-c num">最新价</div>
@@ -443,7 +468,20 @@ async function exportExcel() {
             </NTag>
           </div>
           <div class="rt-c score">
-            <NTooltip trigger="hover" :z-index="10002">
+            <NTooltip v-if="resultMode === 'chan'" trigger="hover" :z-index="10002">
+              <template #trigger>
+                <NTag size="small" :bordered="false" :type="r.kind === 'buy' ? 'error' : 'success'">
+                  {{ splitReasons(r.reasons)[0] || '—' }}
+                </NTag>
+              </template>
+              {{
+                r.reasons.includes('待确认')
+                  ? '落在最后一笔，尚未确认，可能随新 K 线消失'
+                  : ({ B1: '下跌背驰一买', B2: '一买后回抽不创新低', B3: '突破前高回踩不破',
+                      S1: '上涨背驰一卖', S2: '一卖后反抽不创新高', S3: '跌破前低反抽不过' }[splitReasons(r.reasons)[0]] || r.reasons)
+              }}
+            </NTooltip>
+            <NTooltip v-else trigger="hover" :z-index="10002">
               <template #trigger>
                 <NTag size="small" :bordered="false" :type="r.score >= 7 ? 'error' : r.score >= 6 ? 'warning' : 'default'">
                   {{ r.score }}/15

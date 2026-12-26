@@ -1047,6 +1047,12 @@ const buySellScoreLabel = computed(
 const showTemaTurn = ref(false)
 /** 出现新的「T确」（TEMA 温和确认）时播放提示音（默认开；仅 TEMA 转折 开启时生效） */
 const temaTurnAlertSound = ref(true)
+/** 缠论结构叠加（包含合并/分型/严格笔/中枢/一二三类买卖点），默认关闭 */
+const showChan = ref(false)
+/** 缠论严格线段（阶段 1：仅绘制线段，不参与中枢/买卖点），默认关闭 */
+const showChanSeg = ref(false)
+/** 缠论线段中枢（阶段 2：由严格线段构成，不参与买卖点），默认关闭 */
+const showChanSegPivot = ref(false)
 
 // ===== 技术指标设置持久化（保存上次选择，避免每次进入重新选） =====
 const PERSIST_KEY = 'kline-indicator-settings'
@@ -1062,7 +1068,7 @@ const PERSISTED_INDICATOR_REFS = [
   showBias, showCandlePatterns, showRS, showChipProfit, showMtfScore,
   showChip, showVolumeProfile, showTDSequential, showBBI, showLimitLines,
   showDivergence, showWeisWave, showBuySell, showTemaTurn, buySellAlertSound, temaTurnAlertSound,
-  showFalseBreak, showRsiSwing, showExhaustion, showDoubleReversal,
+  showChan, showChanSeg, showFalseBreak, showRsiSwing, showExhaustion, showDoubleReversal, showChanSegPivot,
 ]
 const PERSISTED_INDICATOR_KEYS = [
   'showMA', 'showBOLL', 'showOBV', 'showMACD', 'showKDJ', 'showRSI', 'showATR', 'showVWAP',
@@ -1076,7 +1082,7 @@ const PERSISTED_INDICATOR_KEYS = [
   'showBias', 'showCandlePatterns', 'showRS', 'showChipProfit', 'showMtfScore',
   'showChip', 'showVolumeProfile', 'showTDSequential', 'showBBI', 'showLimitLines',
   'showDivergence', 'showWeisWave', 'showBuySell', 'showTemaTurn', 'buySellAlertSound', 'temaTurnAlertSound',
-  'showFalseBreak', 'showRsiSwing', 'showExhaustion', 'showDoubleReversal',
+  'showChan', 'showChanSeg', 'showFalseBreak', 'showRsiSwing', 'showExhaustion', 'showDoubleReversal', 'showChanSegPivot',
 ]
 const PERSISTED_KLT_SET = new Set(INTERVALS.map(it => it.klt))
 
@@ -1160,6 +1166,9 @@ const {
   syncDivergencePrimitive,
   syncBuySellPrimitive,
   syncTemaTurnPrimitive,
+  syncChanPrimitive,
+  syncChanSegPrimitive,
+  syncChanSegPivotPrimitive,
   syncAllPrimitives,
   detachAllPrimitives,
   getVolumeProfileBars,
@@ -1185,6 +1194,9 @@ const {
   buySellAlertSound,
   showTemaTurn,
   temaTurnAlertSound,
+  showChan,
+  showChanSeg,
+  showChanSegPivot,
 })
 
 let isWaveDragActiveFn = () => false
@@ -1319,7 +1331,7 @@ const indicatorStates = computed(() => ({
   falseBreak: showFalseBreak.value, rsiSwing: showRsiSwing.value, exhaustion: showExhaustion.value,
   doubleReversal: showDoubleReversal.value, tdSequential: showTDSequential.value,
   divergence: showDivergence.value, massIndex: showMassIndex.value, coppock: showCoppock.value,
-  temaTurn: showTemaTurn.value, smc: showSMC.value, fractal: showFractal.value,
+  temaTurn: showTemaTurn.value, chan: showChan.value, chanSeg: showChanSeg.value, chanSegPivot: showChanSegPivot.value, smc: showSMC.value, fractal: showFractal.value,
   zigzag: showZigZag.value, sar: showSAR.value, bias: showBias.value,
   candlePatterns: showCandlePatterns.value,
   macd: showMACD.value, kdj: showKDJ.value, rsi: showRSI.value, cci: showCCI.value,
@@ -1339,7 +1351,7 @@ const indicatorStates = computed(() => ({
 
 function onToggleIndicator(key) {
   const map = {
-    ma: toggleMA, ema: toggleEMA, bbi: toggleBBI, limitLines: toggleLimitLines,
+    ma: toggleMA, ema: toggleEMA, bbi: toggleBBI, chan: toggleChan, chanSeg: toggleChanSeg, chanSegPivot: toggleChanSegPivot, limitLines: toggleLimitLines,
     kama: toggleKAMA, supertrend: toggleSupertrend, ichimoku: toggleIchimoku,
     aroon: toggleAroon, dema: toggleDEMA, sats: toggleSATS,
     alligator: toggleAlligator, hullMA: toggleHullMA, tema: toggleTEMA,
@@ -3087,6 +3099,9 @@ watch(
 const toggleVolumeProfile = makeToggle(showVolumeProfile, syncVolumeProfilePrimitive)
 const toggleTDSequential = makeToggle(showTDSequential, syncTDSequentialPrimitive)
 const toggleBBI = makeToggle(showBBI, syncBBISeries)
+const toggleChan = makeToggle(showChan, syncChanPrimitive)
+const toggleChanSeg = makeToggle(showChanSeg, syncChanSegPrimitive)
+const toggleChanSegPivot = makeToggle(showChanSegPivot, syncChanSegPivotPrimitive)
 const toggleLimitLines = makeToggle(showLimitLines, syncLimitPriceLines)
 const toggleDivergence = makeToggle(showDivergence, syncDivergencePrimitive)
 const toggleBuySell = makeToggle(showBuySell, () => {
