@@ -9,6 +9,7 @@ import {main} from '../models';
 import {lo} from '../models';
 import {stock} from '../models';
 import {localapi} from '../models';
+import {kline} from '../models';
 
 export function AbortChatWithAgent():Promise<void>;
 
@@ -195,6 +196,8 @@ export function FollowFund(arg1:string):Promise<string>;
 export function GenerateDailyReviewNow(arg1:string,arg2:number,arg3:number,arg4:string):Promise<string>;
 
 export function GenerateMorningStrategyNow(arg1:string,arg2:number,arg3:number,arg4:string):Promise<string>;
+
+export function GenerateOrderFlowReport(arg1:string,arg2:Array<string>):Promise<models.OrderFlowDailyReport>;
 
 export function GetAIResponseResult(arg1:string):Promise<models.AIResponseResult>;
 
@@ -488,6 +491,12 @@ export function GetOKXWalletEnv(arg1:boolean):Promise<futures.OKXBalance>;
 
 export function GetOkxInstruments():Promise<Array<futures.OKXInstrument>>;
 
+export function GetOrderFlowDailyData(arg1:string):Promise<Array<models.OrderFlowMarketDaily>>;
+
+export function GetOrderFlowDailyJobStatus():Promise<models.OrderFlowJobStatus>;
+
+export function GetOrderFlowReport(arg1:string):Promise<string>;
+
 export function GetPolicyNews(arg1:string,arg2:number):Promise<any>;
 
 export function GetProfileLearnAiConfigId():Promise<number>;
@@ -606,6 +615,8 @@ export function GetTradingRecordStatistics():Promise<data.TradingRecordStatistic
 
 export function GetTypeStatsByDate(arg1:string):Promise<Array<data.TypeCountStats>>;
 
+export function GetUSStockRanking(arg1:string,arg2:number):Promise<Array<kline.YahooRankItem>>;
+
 export function GetUplimitHot(arg1:string,arg2:number):Promise<Record<string, any>>;
 
 export function GetUserManual():Promise<string>;
@@ -682,6 +693,10 @@ export function ListKBDocumentsPaged(arg1:string,arg2:number,arg3:number):Promis
 
 export function ListKnowledgeBases():Promise<Array<agent.KnowledgeBaseInfo>>;
 
+export function ListOrderFlowDailyDatesWithStatus():Promise<Array<models.OrderFlowDateInfo>>;
+
+export function ListOrderFlowReportDates():Promise<Array<string>>;
+
 export function ListRecommendBacktest(arg1:number,arg2:number,arg3:number):Promise<agent.BacktestPageData>;
 
 export function ListRecommendBacktestByPrompt(arg1:number,arg2:number,arg3:string,arg4:string,arg5:number):Promise<agent.BacktestPageData>;
@@ -749,6 +764,10 @@ export function RevokeBinanceOrderEnv(arg1:boolean,arg2:string,arg3:string):Prom
 export function RevokeOKXOrder(arg1:string,arg2:string):Promise<futures.OKXPlaceOrderResult>;
 
 export function RevokeOKXOrderEnv(arg1:boolean,arg2:string,arg3:string):Promise<futures.OKXPlaceOrderResult>;
+
+export function RunOrderFlowDailyJob():Promise<string>;
+
+export function RunOrderFlowDailyJobForDate(arg1:string,arg2:Array<string>):Promise<string>;
 
 export function RunRecommendBacktest(arg1:number):Promise<string>;
 
@@ -874,6 +893,10 @@ export function SubmitOKXOrder(arg1:futures.OKXOrderRequest):Promise<futures.OKX
 
 export function SubmitOKXOrderEnv(arg1:boolean,arg2:futures.OKXOrderRequest):Promise<futures.OKXPlaceOrderResult>;
 
+export function SubscribeOKXMarket(arg1:string,arg2:string):Promise<void>;
+
+export function SubscribeOKXPrivate(arg1:boolean):Promise<void>;
+
 export function SummaryStockNews(arg1:string,arg2:number,arg3:any,arg4:boolean,arg5:boolean,arg6:string,arg7:string,arg8:string):Promise<void>;
 
 export function TestDingDingNotice(arg1:string,arg2:string):Promise<string>;
@@ -885,6 +908,10 @@ export function TestMCPServer(arg1:number):Promise<string>;
 export function UnFollow(arg1:string):Promise<string>;
 
 export function UnFollowFund(arg1:string):Promise<string>;
+
+export function UnsubscribeOKXMarket(arg1:string,arg2:string):Promise<void>;
+
+export function UnsubscribeOKXPrivate(arg1:boolean):Promise<void>;
 
 export function UpdateAiConfigs(arg1:Array<data.AIConfig>):Promise<string>;
 

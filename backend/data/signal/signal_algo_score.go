@@ -4,9 +4,11 @@ import (
 	"math"
 	"sort"
 	"time"
+
+	toolkit "go-stock/backend/data/toolkit"
 )
 
-// 扩展评分维度（与前端 biasValues / candlePatternsValues / profitRatioSeries / mtfScoreBundle 同口径）（从 signal_algo.go 拆分，同包，函数体逐字保留）
+// 扩展评分维度（与前端 biasValues / candlePatternsValues / profitRatioSeries / mtfScoreBundle 同口径）（从 signal_algo.go 拆分，同包）
 
 // ---- 扩展评分维度（与前端 biasValues / candlePatternsValues / profitRatioSeries / mtfScoreBundle 同口径） ----
 
@@ -24,13 +26,9 @@ func biasValues(closes []float64, period int) []float64 {
 
 // rocValues ROC(period) 变动率
 func rocValues(closes []float64, period int) []float64 {
-	out := nanSlice(len(closes))
-	for i := period; i < len(closes); i++ {
-		if closes[i-period] != 0 {
-			out[i] = (closes[i] - closes[i-period]) / closes[i-period] * 100
-		}
-	}
-	return out
+	out := make([]float64, len(closes))
+	r, _ := toolkit.TA.ROC(0, len(closes)-1, closes, period, out)
+	return toolkit.AlignTA(r, out)
 }
 
 // candlePattern 单个K线形态命中
@@ -41,7 +39,7 @@ type candlePattern struct {
 
 // candlePatternsValues K线形态识别（全部只用截至当根的数据，无未来函数）。
 // 看涨：启明星/红三兵/看涨吞没/锤头/倒锤头；看跌：黄昏星/三只乌鸦/看跌吞没/上吊线/流星。
-// 优先级：星形态 > 吞没 > 红三兵/三只乌鸦 > 锤头/流星，每根K线每侧最多一个；
+// 优先级（按代码判定顺序）：星形态 > 红三兵/三只乌鸦 > 吞没 > 锤头/流星，每根K线每侧最多一个；
 // 锤头/上吊线/流星/倒锤头的趋势上下文：close[i] < close[i-5] 视为跌势，反之为涨势。
 func candlePatternsValues(opens, highs, lows, closes []float64) (bullish, bearish []candlePattern) {
 	bullish, bearish = []candlePattern{}, []candlePattern{}

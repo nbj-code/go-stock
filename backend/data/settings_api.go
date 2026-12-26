@@ -15,18 +15,17 @@ import (
 
 // DefaultPromptPlazaApiBase 广场服务默认接口域名（定制版不允许修改）。
 // 提示词/技能广场、分析报告分享等所有客户端↔服务端交互统一走此地址。
-const DefaultPromptPlazaApiBase = "https://sparkmemory.top/api"
+const DefaultPromptPlazaApiBase = "https://go-stock.vip/api"
 
-// PromptPlazaApiOptions 设置页可选的广场服务地址白名单（含默认地址与可选域名），随 GetSettingConfig 下发给前端渲染下拉。
+// PromptPlazaApiOptions 设置页可选的广场服务地址白名单（统一使用默认新域名），随 GetSettingConfig 下发给前端渲染下拉。
+// 旧域名不再作为可选项：DB 中遗留的旧域名会经 normalizePromptPlazaApiBase 回退到默认新域名（关于页/设置页等同步统一）。
 var PromptPlazaApiOptions = []string{
 	DefaultPromptPlazaApiBase,
-	"https://proxy.sparkmemory.top/api",
-	"https://go-stock.sparkmemory.top/api",
-	"https://stock.sparkmemory.top/api",
 }
 
 // PromptPlazaApiFallbacks 广场服务回退地址：选中地址网络层不可用（超时/连接失败）时按顺序回退。
 var PromptPlazaApiFallbacks = []string{
+	"https://sparkmemory.top/api",
 	"https://go-stock.sparkmemory.top/api",
 	"https://stock.sparkmemory.top/api",
 }
@@ -43,7 +42,7 @@ func normalizePromptPlazaApiBase(value string) string {
 	return DefaultPromptPlazaApiBase
 }
 
-// PromptPlazaApiBases 返回广场请求的候选地址列表：默认主域名（sparkmemory.top）始终优先，
+// PromptPlazaApiBases 返回广场请求的候选地址列表：默认主域名（go-stock.vip）始终优先，
 // 不管设置的是什么；设置页选中的地址（若不同）作为次选，其余按顺序兜底。
 // primary 为配置值（设置页从 PromptPlazaApiOptions 中选择），为空时忽略；重复地址去重，避免重复请求。
 func PromptPlazaApiBases(primary string) []string {

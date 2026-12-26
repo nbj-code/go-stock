@@ -132,11 +132,35 @@ func matchTemplateIDByContent(prompt, promptType string, minLen int) int {
 		if len(c) < minLen || len(c) <= bestLen {
 			continue
 		}
-		matched := strings.HasPrefix(s, c)
-		// 用户模板可能被技能激活块前置，允许模板内容从行首/空白边界开始。
-		if !matched && promptType == promptTemplateTypeUser {
-			if i := strings.Index(s, c); i > 0 && unicode.IsSpace(rune(s[i-1])) {
-				matched = true
+		// 快照正文可能被截断为 PromptSnapshotMaxLen 字符存储（prompt 快照瘦身）：
+		// 此时模板完整内容不在快照内，前缀匹配退化为比较两侧前 PromptSnapshotMaxLen
+		// 字符；短于阈值的快照未被截断，保持原语义（模板必须是快照的前缀）。
+		matched := false
+		if len([]rune(s)) < models.PromptSnapshotMaxLen {
+			matched = strings.HasPrefix(s, c)
+			// 用户模板可能被技能激活块前置，允许模板内容从行首/空白边界开始。
+			if !matched && promptType == promptTemplateTypeUser {
+				if i := strings.Index(s, c); i > 0 && unicode.IsSpace(rune(s[i-1])) {
+					matched = true
+				}
+			}
+		} else {
+			// 快照已达 PromptSnapshotMaxLen：两侧都钳到同一 rune 窗口再比较。
+			// 注意模板内容本身可能短于该窗口（历史短模板），切片前必须按各自长度钳制。
+			sc := []rune(s)
+			if len(sc) > models.PromptSnapshotMaxLen {
+				sc = sc[:models.PromptSnapshotMaxLen]
+			}
+			cc := []rune(c)
+			if len(cc) > models.PromptSnapshotMaxLen {
+				cc = cc[:models.PromptSnapshotMaxLen]
+			}
+			sWin, cWin := string(sc), string(cc)
+			matched = strings.HasPrefix(sWin, cWin)
+			if !matched && promptType == promptTemplateTypeUser {
+				if i := strings.Index(sWin, cWin); i > 0 && unicode.IsSpace(rune(sWin[i-1])) {
+					matched = true
+				}
 			}
 		}
 		if !matched {
@@ -243,7 +267,13 @@ func (r *templateIDResolver) templateIDsForRow(b models.AiRecommendBacktest) []i
 // 行的 SysPromptId=0 时用前缀反查兜底（覆盖存量数据）。withCurve 控制是否构建净值曲线。
 // 统计前先按 (提示词, 日期, 个股, 周期) 去重（重跑取均值），避免同日重复推荐被重复计数。
 func computeTemplateStats(rows []models.AiRecommendBacktest, withCurve bool) []*TemplateStat {
-	rows = dedupBacktestRows(rows)
+	return computeTemplateStatsFromDeduped(dedupBacktestRows(rows), withCurve)
+}
+
+// computeTemplateStatsFromDeduped 同 computeTemplateStats，但接受已去重的行
+//（避免大文本哈希重复计算；去重幂等，调用方口径一致时结果相同）。
+func computeTemplateStatsFromDeduped(deduped []models.AiRecommendBacktest, withCurve bool) []*TemplateStat {
+	rows := deduped
 	nameMap := promptTemplateNameMap()
 
 	type tmplAcc struct {
@@ -444,17 +474,32 @@ func round1(v float64) float64 {
 // ---- 对外 API（Wails 绑定） ----
 
 // TemplateBacktestStats 返回全部有回测数据的模板统计（不含净值曲线，按评分降序）。
-// periodDays<=0 表示统计全部持有期。
+// periodDays<=0 表示统计全部持有期。结果缓存（回测执行后随统计缓存一并失效）。
 func (a *RecommendBacktestApi) TemplateBacktestStats(periodDays int) ([]*TemplateStat, error) {
+	key := statsCacheKey(periodDays)
+	backtestStatsCacheMu.RLock()
+	if cached, ok := backtestTemplateStatsCache[key]; ok {
+		backtestStatsCacheMu.RUnlock()
+		return cached, nil
+	}
+	backtestStatsCacheMu.RUnlock()
+
 	var rows []models.AiRecommendBacktest
 	q := applyBacktestPeriodFilter(db.Dao.Model(&models.AiRecommendBacktest{}), periodDays)
 	if err := q.Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	var out []*TemplateStat
 	if len(rows) == 0 {
-		return []*TemplateStat{}, nil
+		out = []*TemplateStat{}
+	} else {
+		out = computeTemplateStats(rows, false)
 	}
-	return computeTemplateStats(rows, false), nil
+
+	backtestStatsCacheMu.Lock()
+	backtestTemplateStatsCache[key] = out
+	backtestStatsCacheMu.Unlock()
+	return out, nil
 }
 
 // TemplateBacktestDetail 返回单个模板的回测统计（含净值曲线）；无数据时 Total=0。

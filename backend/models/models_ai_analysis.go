@@ -102,6 +102,22 @@ type Prompt struct {
 	Type    string `json:"type"`
 }
 
+// PromptSnapshotMaxLen 推荐记录提示词快照的最大保留字符数（按 rune）。
+// 实测 system_prompt 约 11.4k 字符、user_prompt 约 8.1k 字符，全量快照是
+// ai_recommend_stocks / ai_recommend_backtest 两表膨胀的主因（合计约 1.9GB）。
+// 快照仅用于归因展示（前 30 字符标签）与模板反查兜底，完整正文可由
+// sys_prompt_id / user_prompt_id 引用模板表追溯，故落库时截断瘦身。
+const PromptSnapshotMaxLen = 64
+
+// TruncatePromptSnapshot 截断提示词快照到 PromptSnapshotMaxLen（rune 安全）。
+func TruncatePromptSnapshot(s string) string {
+	r := []rune(s)
+	if len(r) <= PromptSnapshotMaxLen {
+		return s
+	}
+	return string(r[:PromptSnapshotMaxLen])
+}
+
 type AiRecommendStocks struct {
 	gorm.Model `md:"-"`
 	DataTime   *time.Time `json:"dataTime" gorm:"index;autoCreateTime" md:"推荐时间"`
@@ -365,8 +381,8 @@ type PromptBacktestPick struct {
 	Rating         string    `json:"rating" gorm:"size:50"`
 	Reason         string    `json:"reason" gorm:"type:text"`
 	RawOutput      string    `json:"rawOutput" gorm:"type:text"` // 该次调用原始输出（排障用，取首 2000 字符）
-	RecommendPrice float64   `json:"recommendPrice"`             // 选股日收盘价
-	EndPrice       float64   `json:"endPrice"`                   // N 日后收盘价
+	RecommendPrice float64   `json:"recommendPrice"`             // T+1 开盘买入价
+	EndPrice       float64   `json:"endPrice"`                   // 卖出日收盘价（选股日后第 N 个交易日收盘）
 	ReturnPct      float64   `json:"returnPct"`                  // 区间收益率（%）
 	BenchmarkPct   float64   `json:"benchmarkPct"`               // 沪深300 同期收益率（%）
 	ExcessPct      float64   `json:"excessPct"`                  // 超额收益（%）

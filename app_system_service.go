@@ -11,6 +11,7 @@ import (
 	"github.com/duke-git/lancet/v2/strutil"
 	"github.com/inconshreveable/go-update"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"go-stock/backend/agent"
 	"go-stock/backend/data"
 	emapi "go-stock/backend/data/eastmoney"
 	fundapi "go-stock/backend/data/fund"
@@ -834,6 +835,12 @@ func (s *SystemService) isVip(sponsorCode string, downloadUrl string, releaseVer
 	return downloadUrl, vipLevel, isVip
 }
 
+// RunOrderFlowDailyJob 手动触发盘后订单流采集与机会挖掘（与定时任务同一入口，幂等可重跑）。
+// 返回执行摘要；供调试与「立即执行」场景使用，正常调度见 domReady 的 OrderFlowDaily 注册。
+func (s *SystemService) RunOrderFlowDailyJob() string {
+	return agent.RunOrderFlowDailyCollection()
+}
+
 // domReady is called after front-end resources have been loaded
 func (s *SystemService) domReady(ctx context.Context) {
 	defer PanicHandler()
@@ -1036,6 +1043,32 @@ func (s *SystemService) domReady(ctx context.Context) {
 			s.app.setCronEntry("SignalMonitorTick", idSignalMonitor)
 		}
 
+		// 盘中滚动续采：交易日 9:30–11:30、13:00–15:00 每分钟触发一次（内部执行锁互斥，
+		// 上一轮未结束则跳过；扫完一轮后下一分钟自动接下一轮）。只写 intraday 临时快照、不写完成标记。
+		idOrderFlowIntraday, err := s.app.cron.AddFunc(agent.OrderFlowIntradayCronSpec(), func() {
+			go func() {
+				if summary := agent.RunOrderFlowIntradayCollection(); summary != "" {
+					logger.SugaredLogger.Infof("订单流盘中滚动采集: %s", summary)
+				}
+			}()
+		})
+		if err != nil {
+			logger.SugaredLogger.Errorf("AddFunc OrderFlowIntraday error:%s", err.Error())
+		} else {
+			s.app.setCronEntry("OrderFlowIntraday", idOrderFlowIntraday)
+		}
+
+		// 盘后全市场订单流采集 + DuckDB 落库（交易日 15:40，幂等可重跑；按 final 完整口径
+		// 刷新盘中 intraday 行并写完成标记，报告由前端实时计算）
+		idOrderFlowDaily, err := s.app.cron.AddFunc(agent.OrderFlowDailyCronSpec(), func() {
+			go agent.RunOrderFlowDailyCollection()
+		})
+		if err != nil {
+			logger.SugaredLogger.Errorf("AddFunc OrderFlowDaily error:%s", err.Error())
+		} else {
+			s.app.setCronEntry("OrderFlowDaily", idOrderFlowDaily)
+		}
+
 	}()
 
 	if config.EnableNews {
@@ -1130,6 +1163,17 @@ func (s *SystemService) domReady(ctx context.Context) {
 	go func() {
 		time.Sleep(time.Minute)
 		cleanHistoricalData()
+	}()
+	// 存量提示词快照截断（一次性数据修复，幂等）：推荐/回测表历史行冗余存储全量
+	// system/user_prompt，实测合计约 1.9GB；截断到 64 字符（归因标签与模板反查仍可用，
+	// 完整正文由模板 ID 追溯）。延迟 2 分钟避开启动高峰，分批执行不阻塞业务写入。
+	go func() {
+		time.Sleep(2 * time.Minute)
+		if n, err := agent.TruncateLegacyPromptSnapshots(); err != nil {
+			logger.SugaredLogger.Warnf("truncate legacy prompt snapshots: %v", err)
+		} else if n > 0 {
+			logger.SugaredLogger.Infof("truncate legacy prompt snapshots: %d rows", n)
+		}
 	}()
 	// 分笔成交缓存清理（每日凌晨3点，保留最近1天）：该表高频写入，仅在启动时清理一次会导致
 	// 长时间运行（不重启）时无限膨胀，进而让大表查询/清理持锁变长阻塞其他读写。

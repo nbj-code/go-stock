@@ -4,7 +4,7 @@
 
 基于 Wails、Vue 3 和大语言模型，覆盖股票、基金、行情、K 线、资讯、AI 智能体、知识库与本地工具集成能力。
 
-🌐 **项目官网**：[go-stock.sparkmemory.top](https://go-stock.sparkmemory.top)
+🌐 **项目官网**：[go-stock.vip](https://go-stock.vip/)
 
 [![GitHub Release](https://img.shields.io/github/v/release/ArvinLovegood/go-stock?style=flat-square)](https://github.com/ArvinLovegood/go-stock/releases) &nbsp; [![GitHub Stars](https://img.shields.io/github/stars/ArvinLovegood/go-stock?style=flat-square)](https://github.com/ArvinLovegood/go-stock/stargazers) &nbsp; [![License](https://img.shields.io/badge/license-GPLv3-blue?style=flat-square)](LICENSE) &nbsp; [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/ArvinLovegood/go-stock)
 
@@ -65,7 +65,7 @@ https://github.com/user-attachments/assets/0c3ccf29-9c6c-4ff5-b936-f71accee8909
 >
 > 💡 **macOS 首次运行提示**：程序未做公证，首次打开若提示"无法验证开发者"，请到「系统设置 → 隐私与安全性」点击「仍要打开」，或执行 `xattr -d com.apple.quarantine ./go-stock-darwin-*` 后再运行。
 >
-> 💡 **版本选择**：请优先使用最新 Release（当前 `v2026.12.19.3-release`）；dev 分支每日构建更新，但稳定性以 Release 为准。
+> 💡 **版本选择**：请优先使用 [最新 Release](https://github.com/ArvinLovegood/go-stock/releases)；dev 分支每日构建更新，但稳定性以 Release 为准。
 
 ## 社区与支持
 
@@ -91,7 +91,7 @@ https://github.com/user-attachments/assets/0c3ccf29-9c6c-4ff5-b936-f71accee8909
 
 ## 使用文档
 
-- 🌐 [项目官网](https://go-stock.sparkmemory.top)：功能介绍、项目文档与最新动态
+- 🌐 [项目官网](https://go-stock.vip/)：功能介绍、项目文档与最新动态
 
 完整文档入口：
 
@@ -172,7 +172,7 @@ Linux 平台的系统依赖与分发说明见 [Linux 构建指南](docs/BUILD_LI
 
 | 月份 | 主要更新 |
 | --- | --- |
-| [2026 年 12 月](docs/changelog/2026-12.md) | K线 AI 分析面板、AI 思考过程分离、只读公告频道、板块/概念 K 线、资金流向图 line-race 风格、启动提速、V1 赞助码强制联网校验 |
+| [2026 年 12 月](docs/changelog/2026-12.md) | K线 AI 分析面板、AI 思考过程分离、只读公告频道、板块/概念 K 线、资金流向图 line-race 风格、启动提速、V1 赞助码强制联网校验、订单流日报与机会挖掘（VIP2） |
 | [2026 年 11 月](docs/changelog/2026-11.md) | 15 路买卖点组合体系、SMI 区域信号、MASS 预警扫描、股东户数与筹码集中度、资金流向图双视图 |
 | [2026 年 10 月](docs/changelog/2026-10.md) | 合约行情与合约 K 线、OKX 自动交易、K线拼音首字母搜索、回测同日横截面调整 |
 | [2026 年 9 月](docs/changelog/2026-09.md) | 后台买卖点信号监控、提示词模板回测、Linux 支持、每日复盘与盘前策略、AI 视觉理解 |
@@ -215,6 +215,7 @@ Linux 平台的系统依赖与分发说明见 [Linux 构建指南](docs/BUILD_LI
 | 部委政策新闻 | ✅ | 政策新闻聚合+部门筛选，政策工具接入AI智能体（2026.09） |
 | K线六项技术指标 | ✅ | 成交量分布VPVR/神奇九转/自动背离(RSI/MACD/KDJ)/BBI/涨跌停价位线/威斯波浪（2026.08） |
 | K线订单流与筹码分布 | ✅ | 逐笔口径订单流窗格（双向柱/CumDelta/买压/脉冲/吸收/失衡/背离/多空评分）+时段热力图+筹码分布（随主图范围、悬停截止、POC/ValueArea），SQLite缓存+动态大单阈值（2026.12） |
+| 订单流日报与机会挖掘 | ✅ | 全市场逐笔聚合（盘中滚动 + 15:40 盘后）、断点续采、实时结构化报告（大单情绪/板块资金排行/TOP20/吸筹/对倒/连续3或5日/出货预警/信号变化/背离）、个股订单流报告 AI 工具，VIP2 专属（2026.12） |
 | Agent 自我进化层 | ✅ | 内置SOUL.md进化规则种子，任务后自动内省沉淀经验，开箱即用（2026.09） |
 | 股指期货持仓分析（期指多空） | ✅ | IF/IH/IC/IM 多空持仓趋势+现货指数对照+期指多空 AI 数据工具（2026.08） |
 | 技能广场 | ✅ | 技能分享社区：打包上传、浏览下载、VIP 技能权限、一键导入本地（2026.08） |
@@ -276,7 +277,6 @@ Linux 平台的系统依赖与分发说明见 [Linux 构建指南](docs/BUILD_LI
 - [Wails](https://wails.io/)
 - [Vue](https://vuejs.org/)
 - [Vite](https://vitejs.dev/)
-- [Tushare](https://tushare.pro/register?reg=701944)
 
 ## ⭐ Star History
 <a href="https://www.star-history.com/?repos=ArvinLovegood%2Fgo-stock&type=date&legend=top-left">

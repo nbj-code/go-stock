@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	httpclient "go-stock/backend/data/httpclient"
+	toolkit "go-stock/backend/data/toolkit"
 	"go-stock/backend/logger"
 	"io"
+	"math"
 	"math/rand"
 	"net/url"
 	"strings"
@@ -445,6 +447,11 @@ func (receiver *EastMoneyKLineApi) convertStockCode(stockCode string) string {
 		}
 	}
 
+	// 兜底透传前校验：仅放行字母/数字/点/冒号/连字符组成的短代码，
+	// 拒绝"市场分析"这类塞在 stock_code 字段的报告标签，避免拿中文标签当 secid 发起无效 HTTP 请求
+	if !klineCodeTokenPattern.MatchString(stockCode) {
+		return ""
+	}
 	return stockCode
 }
 
@@ -665,10 +672,10 @@ func (receiver *EastMoneyKLineApi) GetKLineWithMA(stockCode string, kLineType st
 		if p <= 0 {
 			continue
 		}
+		sma := toolkit.SMA(closes, p)
 		for i := 0; i < total; i++ {
-			idx := offset + i
-			ma := computeSMA(closes, idx, p)
-			if ma < 0 {
+			ma := sma[offset+i]
+			if math.IsNaN(ma) {
 				continue
 			}
 			if (*full)[i].MA == nil {
@@ -678,19 +685,6 @@ func (receiver *EastMoneyKLineApi) GetKLineWithMA(stockCode string, kLineType st
 		}
 	}
 	return full, nil
-}
-
-// computeSMA 计算 closes 从 idx 往前 period 根的收盘价简单移动平均；不足 period 根返回 -1。
-func computeSMA(closes []float64, idx, period int) float64 {
-	start := idx - period + 1
-	if start < 0 {
-		return -1
-	}
-	sum := 0.0
-	for j := start; j <= idx; j++ {
-		sum += closes[j]
-	}
-	return sum / float64(period)
 }
 
 func getMaxPeriod(periods []int) int {

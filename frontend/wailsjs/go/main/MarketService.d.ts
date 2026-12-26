@@ -3,6 +3,7 @@
 import {models} from '../models';
 import {data} from '../models';
 import {stock} from '../models';
+import {kline} from '../models';
 
 export function AbortSummaryStockNews():Promise<void>;
 
@@ -137,6 +138,8 @@ export function GetStoredPolicyNews(arg1:string,arg2:string,arg3:number,arg4:num
 export function GetTelegraphList(arg1:string):Promise<any>;
 
 export function GetTodayMarketStatistic():Promise<Array<models.MarketStatistic>>;
+
+export function GetUSStockRanking(arg1:string,arg2:number):Promise<Array<kline.YahooRankItem>>;
 
 export function GetUplimitHot(arg1:string,arg2:number):Promise<Record<string, any>>;
 

@@ -445,7 +445,7 @@ func (t *TdxKLineApi) GetAllTransactionDataAuto(stockCode string, skipCache bool
 	if !skipCache {
 		meta, err := db.GetStockTransactionCacheMeta(stockCode, today)
 		if err == nil && meta != nil && !db.IsTransactionCacheExpired(meta) {
-			cached, cacheErr := db.GetStockTransactionCache(stockCode, today)
+			cached, cacheErr := db.GetStockTransactionCacheAuto(stockCode, today)
 			if cacheErr == nil && len(cached) > 0 {
 				result := make([]stockdata.TdxTransactionData, 0, len(cached))
 				for _, c := range cached {
@@ -471,6 +471,10 @@ func (t *TdxKLineApi) GetAllTransactionDataAuto(stockCode string, skipCache bool
 		fetched = t.GetMACAllTransaction(stockCode)
 	} else {
 		fetched = t.GetStockAllTransaction(stockCode)
+	}
+	// nil 表示接口/网络失败（区别于“成功但无成交”的非 nil 空切片），交由调用方重试
+	if fetched == nil {
+		return nil
 	}
 
 	// 3. 异步写入缓存（不阻塞返回，失败仅记录日志）
@@ -499,12 +503,23 @@ func (t *TdxKLineApi) GetAllTransactionDataAuto(stockCode string, skipCache bool
 	return fetched
 }
 
+// GetAllTransactionDataDirect 直接拉取当日全量分笔：不读缓存、也不写缓存。
+// 订单流全市场采集专用：逐笔缓存双写（SQLite+DuckDB）在数千只并发时会形成写风暴，
+// 严重拖慢甚至卡住采集落库，因此采集任务绕开逐笔缓存层。
+func (t *TdxKLineApi) GetAllTransactionDataDirect(stockCode string) *[]stockdata.TdxTransactionData {
+	market, _ := tdxMarketFromStockCode(stockCode)
+	if market == uint8(types.MarketHK) || market == uint8(types.MarketUSA) {
+		return t.GetMACAllTransaction(stockCode)
+	}
+	return t.GetStockAllTransaction(stockCode)
+}
+
 // GetStockAllTransaction A 股走标准协议，调用 gotdx StockFullTransaction 一次性拉全量分笔成交。
 func (t *TdxKLineApi) GetStockAllTransaction(stockCode string) *[]stockdata.TdxTransactionData {
-	empty := &[]stockdata.TdxTransactionData{}
+	// 返回 nil 表示接口/网络失败（调用方需重试）；成功但无成交返回非 nil 空切片
 	if err := t.ensureClient(); err != nil {
 		logger.SugaredLogger.Errorf("TdxKLine ensureClient error: %v", err)
-		return empty
+		return nil
 	}
 	market, code := tdxMarketFromStockCode(stockCode)
 
@@ -516,14 +531,14 @@ func (t *TdxKLineApi) GetStockAllTransaction(stockCode string) *[]stockdata.TdxT
 		logger.SugaredLogger.Warnf("TdxKLine StockFullTransaction error: %v, reconnecting...", err)
 		if reconnectErr := t.reconnect(); reconnectErr != nil {
 			logger.SugaredLogger.Errorf("TdxKLine reconnect error: %v", reconnectErr)
-			return empty
+			return nil
 		}
 		t.mu.Lock()
 		list, err = t.client.StockFullTransaction(market, code)
 		t.mu.Unlock()
 		if err != nil {
 			logger.SugaredLogger.Errorf("TdxKLine StockFullTransaction retry error: %v", err)
-			return empty
+			return nil
 		}
 	}
 
@@ -613,11 +628,13 @@ func actionStringToBuyOrSell(action string) int {
 // 返回顺序统一为「从早到晚」。默认走数据库缓存（5 分钟 TTL），skipCache=true 强制刷新。
 func (t *TdxKLineApi) GetHistoryTransactionDataAuto(stockCode, tradeDate string, skipCache bool) *[]stockdata.TdxTransactionData {
 	empty := &[]stockdata.TdxTransactionData{}
-	// 缓存命中判断
+	// 缓存命中判断：SQLite meta 有效，或 DuckDB 长期保留库中仍有该日数据
+	// （SQLite 侧按保留期清理后，历史日期可从 DuckDB 直接命中，免网络重拉）
 	if !skipCache {
 		meta, err := db.GetStockTransactionCacheMeta(stockCode, tradeDate)
-		if err == nil && meta != nil && !db.IsTransactionCacheExpired(meta) {
-			cached, cacheErr := db.GetStockTransactionCache(stockCode, tradeDate)
+		if (err == nil && meta != nil && !db.IsTransactionCacheExpired(meta)) ||
+			db.HasOrderFlowTransactionCache(stockCode, tradeDate) {
+			cached, cacheErr := db.GetStockTransactionCacheAuto(stockCode, tradeDate)
 			if cacheErr == nil && len(cached) > 0 {
 				result := make([]stockdata.TdxTransactionData, 0, len(cached))
 				for _, c := range cached {
@@ -655,6 +672,10 @@ func (t *TdxKLineApi) GetHistoryTransactionDataAuto(stockCode, tradeDate string,
 		fetched = t.GetStockHistoryTransactionWithTrans(market, stockCode, dateUint)
 	}
 
+	// nil 表示接口/网络失败（调用方需重试，不能当“无成交”落负缓存）；成功无成交为非 nil 空切片
+	if fetched == nil {
+		return nil
+	}
 	if len(fetched) == 0 {
 		return empty
 	}
@@ -683,6 +704,29 @@ func (t *TdxKLineApi) GetHistoryTransactionDataAuto(stockCode, tradeDate string,
 		}
 	}()
 
+	return &fetched
+}
+
+// GetHistoryTransactionDataDirect 直接拉取历史日期全量分笔：不读缓存、不写逐笔缓存（订单流全市场采集专用）。
+// 返回 nil 表示接口失败/日期解析失败（调用方重试）；成功无成交返回非 nil 空切片。
+func (t *TdxKLineApi) GetHistoryTransactionDataDirect(stockCode, tradeDate string) *[]stockdata.TdxTransactionData {
+	parsed, err := time.ParseInLocation("2006-01-02", tradeDate, time.Local)
+	if err != nil {
+		logger.SugaredLogger.Errorf("TdxKLine parse tradeDate %s error: %v", tradeDate, err)
+		return nil
+	}
+	dateUint := uint32(parsed.Year()*10000 + int(parsed.Month())*100 + parsed.Day())
+	market, _ := tdxMarketFromStockCode(stockCode)
+	var fetched []stockdata.TdxTransactionData
+	if _, code, ok := macExMarketFromStockCode(stockCode); ok {
+		fetched = t.GetExHistoryTransaction(stockCode, code, dateUint)
+	} else {
+		fetched = t.GetStockHistoryTransactionWithTrans(market, stockCode, dateUint)
+	}
+	if fetched == nil {
+		return nil
+	}
+	reverseTdxTransactionData(fetched)
 	return &fetched
 }
 
