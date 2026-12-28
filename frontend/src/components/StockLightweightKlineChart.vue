@@ -311,6 +311,7 @@ const {
   showHullTurn, hullTurnAlertSound,
   showSessionVwap, showAnchoredVwap, showVolMa, showTurnover, showOpenRange, showAutoFib,
   showBollStats, showNatr, showGaps, showFisher, showFunding, showOpenInterest,
+  showChan, showChanSeg, showChanSegPivot,
 } = useKlineIndicatorSettings({ activeKlt })
 
 /** 筹码分布（分笔口径，随主图时间范围）：数据聚合与拉取见 getChipData / loadChipDist；开关状态持久化 */
