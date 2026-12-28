@@ -93,6 +93,11 @@ func HasOrderFlowMarketDailyCompleteForBoards(tradeDate string, boards []string)
 	return false
 }
 
+// HasOrderFlowMarketDailyCompleteAfterClose nocgo 存根：无 DuckDB 时一律视为未完成。
+func HasOrderFlowMarketDailyCompleteAfterClose(tradeDate string, boards []string) bool {
+	return false
+}
+
 func GetOrderFlowDailySaveProgress() int64 {
 	return 0
 }

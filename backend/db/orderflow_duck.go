@@ -1033,26 +1033,59 @@ func HasOrderFlowMarketDailyComplete(tradeDate string) bool {
 	return HasOrderFlowMarketDailyCompleteForBoards(tradeDate, nil)
 }
 
+// orderFlowAfterClosePredicateSQL 完成标记「是否在收盘后写入」的判定表达式（alias 为表别名，空则用本表）：
+// COALESCE(completed_at >= CAST(trade_date || ' 15:00:00' AS TIMESTAMP), false)
+//
+// 为什么在 SQL 层比较：DuckDB 的 TIMESTAMP 是「无时区墙钟」（current_timestamp 按 session 时区
+// Asia/Shanghai 落库），而 Go 驱动把该值扫出来时打的是 UTC 标记，两边语义不一致，
+// 若在 Go 侧按绝对时刻比较会偏移一个时区差（UTC+8 下正好差 8 小时），
+// 导致盘中写入的标记被误判为「已收盘定稿」。CAST(... AS TIMESTAMP) 走裸墙钟比较，与库内语义一致。
+func orderFlowAfterClosePredicateSQL(alias string) string {
+	col, dateCol := "completed_at", "trade_date"
+	if alias != "" {
+		col, dateCol = alias+".completed_at", alias+".trade_date"
+	}
+	return fmt.Sprintf("COALESCE(%s >= CAST(%s || ' 15:00:00' AS TIMESTAMP), false)", col, dateCol)
+}
+
 // HasOrderFlowMarketDailyCompleteForBoards 判断某交易日数据在指定板块口径下是否完整落库：
 // boards 为空表示请求全市场（仅当完成标记为 all 时才算完成）；否则要求标记口径覆盖全部请求板块。
 // 这样按「主板」完成的日期不会被误判为全市场完成而漏采其它板块。
 func HasOrderFlowMarketDailyCompleteForBoards(tradeDate string, boards []string) bool {
+	complete, _, ok := orderFlowMarketDailyCompleteMeta(tradeDate, boards)
+	return complete && ok
+}
+
+// HasOrderFlowMarketDailyCompleteAfterClose 判断某交易日是否已被「收盘后」的执行定稿：
+// 除了完成标记与板块口径之外，还要求完成标记的写入时刻不早于该交易日 15:00。
+// 盘中提前执行的采集（例如交易时段内手动点「执行所选日期」）会写入完成标记，
+// 但那只是盘中快照、不是当日定稿，不能因此阻断分钟级滚动采集的续采。
+func HasOrderFlowMarketDailyCompleteAfterClose(tradeDate string, boards []string) bool {
+	complete, afterClose, ok := orderFlowMarketDailyCompleteMeta(tradeDate, boards)
+	return complete && afterClose && ok
+}
+
+// orderFlowMarketDailyCompleteMeta 读取某交易日的完成标记：
+// complete=板块口径是否覆盖请求口径；afterClose=标记是否在当日收盘后写入；ok=是否存在有效完成标记。
+func orderFlowMarketDailyCompleteMeta(tradeDate string, boards []string) (complete bool, afterClose bool, ok bool) {
 	conn, err := duckInstance()
 	if err != nil {
-		return false
+		return false, false, false
 	}
 	var rowCount int64
 	var scope string
-	err = conn.QueryRow(`SELECT row_count, COALESCE(scope, 'all') FROM orderflow_daily_meta WHERE trade_date = ?`,
-		tradeDate).Scan(&rowCount, &scope)
+	var afterCloseRaw sql.NullBool
+	err = conn.QueryRow(`SELECT row_count, COALESCE(scope, 'all'), `+orderFlowAfterClosePredicateSQL("")+
+		` FROM orderflow_daily_meta WHERE trade_date = ?`, tradeDate).Scan(&rowCount, &scope, &afterCloseRaw)
 	if err != nil || rowCount <= 0 {
-		return false
+		return false, false, false
 	}
+	afterClose = afterCloseRaw.Valid && afterCloseRaw.Bool
 	if scope == "" || scope == "all" {
-		return true
+		return true, afterClose, true
 	}
 	if len(boards) == 0 {
-		return false // 库里只有部分板块口径，请求全市场不算完成
+		return false, afterClose, true // 库里只有部分板块口径，请求全市场不算完成
 	}
 	have := make(map[string]struct{}, 4)
 	for _, b := range strings.Split(scope, ",") {
@@ -1062,10 +1095,10 @@ func HasOrderFlowMarketDailyCompleteForBoards(tradeDate string, boards []string)
 	}
 	for _, b := range boards {
 		if _, ok := have[strings.TrimSpace(b)]; !ok {
-			return false
+			return false, afterClose, true
 		}
 	}
-	return true
+	return true, afterClose, true
 }
 
 // LoadOrderFlowMarketDaily 读取某交易日全市场日报（按大单净买额降序）。
@@ -1256,8 +1289,13 @@ func ListOrderFlowDataDatesWithStatus() ([]models.OrderFlowDateInfo, error) {
 	if !duckActive() {
 		return nil, fmt.Errorf("duckdb not active")
 	}
+	// 完成标记还要看写入时刻：只有「收盘后」写入的标记才算该日已定稿，
+	// 盘中提前执行（例如交易时段内手动点「执行所选日期」）的标记只算部分数据。
+	// 判定表达式与 HasOrderFlowMarketDailyCompleteAfterClose 共用同一份 SQL 片段，口径保持一致。
 	rows, err := duckDB.Query(`
-		SELECT d.trade_date, COALESCE(m.row_count, 0) > 0
+		SELECT d.trade_date,
+			COALESCE(m.row_count, 0) > 0
+			AND ` + orderFlowAfterClosePredicateSQL("m") + `
 		FROM (SELECT DISTINCT trade_date FROM orderflow_market_daily) d
 		LEFT JOIN orderflow_daily_meta m ON m.trade_date = d.trade_date
 		ORDER BY d.trade_date DESC`)

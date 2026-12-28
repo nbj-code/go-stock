@@ -301,6 +301,18 @@ func RunOrderFlowIntradayCollection() string {
 	return runOrderFlowCollection(now.Format("2006-01-02"), nil, true)
 }
 
+// orderFlowTradeDayClosed 判断该交易日是否已收盘（本地时间 >= 当日 15:00）。
+// 历史交易日恒视为已收盘；当日则按当前时刻与 15:00 比较。
+func orderFlowTradeDayClosed(day time.Time) bool {
+	return orderFlowTradeDayClosedAt(day, time.Now())
+}
+
+// orderFlowTradeDayClosedAt 按给定时刻判断该交易日是否已收盘（便于测试）。
+func orderFlowTradeDayClosedAt(day, now time.Time) bool {
+	closedAt := time.Date(day.Year(), day.Month(), day.Day(), 15, 0, 0, 0, time.Local)
+	return !now.Before(closedAt)
+}
+
 // runOrderFlowCollection 采集任务统一实现入口：占执行锁后进入 WithLock 主体。
 // intraday=true 为盘中滚动续采（不跳过已有行、不写完成标记、数据标记 intraday）；
 // intraday=false 为盘后/手动任务（跳过已 final 的个股断点续采、写完成标记、标记 final）。
@@ -362,18 +374,30 @@ func runOrderFlowCollectionWithLock(tradeDate string, boards []string, intraday 
 			summary = orderFlowFinish(summary)
 		}
 	}()
-	modeLabel := "订单流盘后任务"
-	stage := "final"
-	if intraday {
-		modeLabel = "订单流盘中滚动采集"
-		stage = "intraday"
-	}
 	if !orderFlowDateFmtRe.MatchString(tradeDate) {
 		return "日期格式非法（期望 YYYY-MM-DD）"
 	}
 	day, err := time.ParseInLocation("2006-01-02", tradeDate, time.Local)
 	if err != nil {
 		return fmt.Sprintf("日期解析失败: %v", err)
+	}
+	// 交易时段内触发的「盘后口径」采集（多为手动点「执行所选日期」）：当日尚未收盘，
+	// 采到的只是盘中快照，不能作为当日定稿。若按 final 落库并写完成标记，会让后续
+	// 每分钟的盘中滚动采集被幂等检查拦停（表现为订单流日报不再按分钟刷新）。
+	// 因此统一降级为 intraday 语义：写 stage=intraday、不写完成标记、15:40 盘后任务再定稿。
+	earlyManual := false
+	if !intraday && !orderFlowTradeDayClosed(day) {
+		earlyManual = true
+		intraday = true
+	}
+	modeLabel := "订单流盘后任务"
+	stage := "final"
+	if intraday {
+		modeLabel = "订单流盘中滚动采集"
+		stage = "intraday"
+		if earlyManual {
+			modeLabel = "订单流盘中提前采集"
+		}
 	}
 	if day.After(time.Now().AddDate(0, 0, 1)) {
 		return "不能采集未来日期"
@@ -392,7 +416,9 @@ func runOrderFlowCollectionWithLock(tradeDate string, boards []string, intraday 
 		return orderFlowFinish(fmt.Sprintf("%s 为非交易日（%s），跳过", tradeDate, reason))
 	}
 
-	if db.HasOrderFlowMarketDailyCompleteForBoards(tradeDate, boards) {
+	// 幂等判定：只有「收盘后」的完成标记才算当日已定稿。
+	// 盘中提前执行写入的标记（completed_at < 当日 15:00）不算完成，分钟级滚动采集继续续采。
+	if db.HasOrderFlowMarketDailyCompleteAfterClose(tradeDate, boards) {
 		logger.SugaredLogger.Infof("%s跳过：%s 当前板块口径（%v）已完整落库（幂等）", modeLabel, tradeDate, boards)
 		return orderFlowFinish(fmt.Sprintf("%s 当前板块口径已完整落库，跳过重复采集", tradeDate))
 	}
@@ -568,7 +594,8 @@ func BuildOrderFlowDailyReportForDate(tradeDate string, boards []string) *models
 	if report == nil || report.Error != "" {
 		return report
 	}
-	report.Complete = db.HasOrderFlowMarketDailyCompleteForBoards(tradeDate, boards)
+	// 只有收盘后定稿的日期才算「已完整落库」；盘中提前执行的完成标记视为未完成
+	report.Complete = db.HasOrderFlowMarketDailyCompleteAfterClose(tradeDate, boards)
 	return report
 }
 
