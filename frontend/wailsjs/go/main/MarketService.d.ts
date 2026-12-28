@@ -3,6 +3,7 @@
 import {models} from '../models';
 import {data} from '../models';
 import {stock} from '../models';
+import {futures} from '../models';
 import {kline} from '../models';
 
 export function AbortSummaryStockNews():Promise<void>;
@@ -124,6 +125,8 @@ export function GetMarketEmotion():Promise<data.MarketEmotion>;
 export function GetMarketStatisticByDate(arg1:string):Promise<Array<models.MarketStatistic>>;
 
 export function GetMoneyRankSina(arg1:string):Promise<Array<Record<string, any>>>;
+
+export function GetOKXDerivatives(arg1:string,arg2:string,arg3:number):Promise<futures.OKXDerivativesBundle>;
 
 export function GetPolicyNews(arg1:string,arg2:number):Promise<any>;
 

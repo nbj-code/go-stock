@@ -183,6 +183,9 @@ func (s *marketSignalScanner) run(ctx context.Context, req stockdata.MarketSigna
 	if req.MinScore != 4 && req.MinScore != 6 && req.MinScore != 7 {
 		req.MinScore = 6
 	}
+	if req.CombMode != "any" && req.CombMode != "all" {
+		req.CombMode = "score"
+	}
 	if req.RecentDays < 1 {
 		req.RecentDays = 1
 	}
@@ -306,7 +309,10 @@ func (s *marketSignalScanner) scanOne(ctx context.Context, st stockdata.TdxStock
 	if bars == nil || len(*bars) < minBars {
 		return // 根数不足（新股/长期停牌）：门控会静默失效，不出信号
 	}
-	rows := *bars
+	rows := dropFormingMarketRows(*bars, klt, time.Now())
+	if len(rows) < marketScanMinBars-1 {
+		return
+	}
 	n := len(rows)
 
 	highs := make([]float64, n)
@@ -336,6 +342,19 @@ func (s *marketSignalScanner) scanOne(ctx context.Context, st stockdata.TdxStock
 			times[i] = times[i-1]
 		}
 	}
+
+	opts := &BuySellPointsOptions{
+		MinScore:      float64(req.MinScore),
+		MinGroups:     minGroups,
+		DayKeys:       dayKeys,
+		Intraday:      intraday,
+		Opens:         opens,
+		Amounts:       amounts,
+		TurnoverRates: turnovers,
+		Routes:        req.Routes,
+		Mode:          req.CombMode,
+	}
+	buys, sells := BuySellPointsValues(highs, lows, closes, vols, opts)
 
 	// 时间窗口：最近 recentDays 个交易日（按 K 线出现过的自然日保序去重后取末尾，与前端口径一致）
 	allowDays := map[string]bool{}
@@ -368,17 +387,6 @@ func (s *marketSignalScanner) scanOne(ctx context.Context, st stockdata.TdxStock
 			allowDays, last, latestClose, latestPct, marketChanTypeSet(req.ChanTypes), cbs)
 		return
 	}
-
-	opts := &BuySellPointsOptions{
-		MinScore:      float64(req.MinScore),
-		MinGroups:     minGroups,
-		DayKeys:       dayKeys,
-		Intraday:      intraday,
-		Opens:         opens,
-		Amounts:       amounts,
-		TurnoverRates: turnovers,
-	}
-	buys, sells := BuySellPointsValues(highs, lows, closes, vols, opts)
 
 	emitHit := func(kind string, pts []BuySellPoint) {
 		for _, p := range pts {
@@ -467,4 +475,49 @@ func (s *marketSignalScanner) emitChanHits(ctx context.Context, st stockdata.Tdx
 			cbs.OnHit(hit)
 		}
 	}
+}
+
+// dropFormingMarketRows 去掉尚未收盘的最后一根。通达信分钟线按收盘时刻标注；日线在 15:00 前视为未收盘。
+func dropFormingMarketRows(rows []stockdata.KLineData, klt string, now time.Time) []stockdata.KLineData {
+	if len(rows) == 0 {
+		return rows
+	}
+	cst := time.FixedZone("CST", 8*3600)
+	now = now.In(cst)
+	last := rows[len(rows)-1]
+	day := strings.TrimSpace(last.Day)
+	intraday := klt == "1" || klt == "5" || klt == "15" || klt == "30" || klt == "60"
+	if intraday {
+		if t, err := time.ParseInLocation("2006-01-02 15:04", day, cst); err == nil && now.Before(t) {
+			return rows[:len(rows)-1]
+		}
+		return rows
+	}
+	ymd := day
+	if len(ymd) >= 10 {
+		ymd = ymd[:10]
+	}
+	today := now.Format("2006-01-02")
+	if ymd < today {
+		return rows
+	}
+	closed := now.Hour() > 15 || (now.Hour() == 15 && now.Minute() >= 0)
+	if klt == "101" && closed && ymd == today {
+		return rows
+	}
+	// 周线日期是当周最后一个交易日。周五 15:00 后、以及周六周日，这根周线已经收盘。
+	if klt == "102" {
+		if ymd < today {
+			return rows
+		}
+		weekday := now.Weekday()
+		if ymd == today && (weekday == time.Saturday || weekday == time.Sunday || (weekday == time.Friday && closed)) {
+			return rows
+		}
+		return rows[:len(rows)-1]
+	}
+	if ymd == today || ymd > today {
+		return rows[:len(rows)-1]
+	}
+	return rows
 }
